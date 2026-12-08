@@ -12,10 +12,11 @@ import ProfileModal from '@/components/ui/ProfileModal';
 
 export default function PartnerLayout({ children }: { children: React.ReactNode }) {
   const router = useRouter();
-  const { user, logout } = useAuthStore();
+  const { user, verifySession, logout } = useAuthStore();
   const { dark, sidebarCollapsed, setDark, setSidebarCollapsed } = useThemeStore();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [mounted, setMounted] = useState(false);
+  const [verified, setVerified] = useState(false);
   const [pwdOpen, setPwdOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const pathname = usePathname();
@@ -24,16 +25,23 @@ export default function PartnerLayout({ children }: { children: React.ReactNode 
   useEffect(() => { setMounted(true); }, []);
 
   useEffect(() => {
-    if (mounted) {
-      if (!user) {
+    if (!mounted) return;
+    let cancelled = false;
+    (async () => {
+      const serverUser = await verifySession();
+      if (cancelled) return;
+      if (!serverUser) {
         router.push('/login');
-      } else if (user.role === 'ADMIN') {
+      } else if (serverUser.role === 'ADMIN') {
         router.push('/admin');
+      } else {
+        setVerified(true);
       }
-    }
-  }, [mounted, user, router]);
+    })();
+    return () => { cancelled = true; };
+  }, [mounted, verifySession, router]);
 
-  if (!mounted || !user || user.role === 'ADMIN') {
+  if (!mounted || !verified || !user || user.role === 'ADMIN') {
     return (
       <div className="min-h-screen flex items-center justify-center bg-[var(--bg)]">
         <div className="flex flex-col items-center gap-3 text-[var(--text-3)]">

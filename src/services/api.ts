@@ -243,7 +243,7 @@ export class AdminApiService {
     if (params?.page) q.append('page', params.page.toString());
     if (params?.pageSize) q.append('pageSize', params.pageSize.toString());
 
-    const res = await this.request<any>(`/Test/Transactions?${q.toString()}`);
+    const res = await this.request<any>(`/api/developer/transactions?${q.toString()}`);
     return {
       total: res.total ?? 0,
       page: res.page ?? 1,

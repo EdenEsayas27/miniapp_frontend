@@ -57,18 +57,8 @@ export default function DeveloperPortalPage() {
   useEffect(() => { setMounted(true) }, []);
 
   const loadApp = useCallback(async () => {
-    try {
-      setLoading(true);
-      setError(null);
-      const res = await AdminApiService.getMiniApps();
-      const list = res.data || [];
-      const demo = list.find((a) => a.id === 'demo-miniapp-001' || a.uniqueName === 'demo-store') || DEMO_APP;
-      setApp(demo);
-    } catch {
-      setApp(DEMO_APP);
-    } finally {
-      setLoading(false);
-    }
+    setApp(DEMO_APP);
+    setLoading(false);
   }, []);
 
   useEffect(() => { loadApp(); }, [loadApp]);

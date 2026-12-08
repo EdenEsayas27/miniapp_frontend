@@ -56,10 +56,9 @@ export default function ChangePasswordPage() {
     try {
       const res = await changePassword(next, current)
       if (res.success) {
-        setMsg({ type: 'ok', text: 'Password changed successfully.' })
+        setMsg({ type: 'ok', text: 'Password changed successfully. Please sign in again.' })
         setTimeout(() => {
-          if (user?.role === 'ADMIN') router.push('/admin')
-          else router.push('/partner')
+          router.push('/login')
         }, 1200)
       } else {
         setMsg({ type: 'err', text: res.error || 'Failed to change password.' })

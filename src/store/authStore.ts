@@ -19,6 +19,7 @@ interface AuthState {
   user: PortalUser | null
   token: string | null
   login: (username: string, password: string) => Promise<{ success: boolean; error?: string }>
+  verifySession: () => Promise<PortalUser | null>
   logout: () => void
   changePassword: (newPassword: string, currentPassword?: string) => Promise<{ success: boolean; error?: string }>
   setUser: (user: PortalUser | null) => void
@@ -72,6 +73,45 @@ export const useAuthStore = create<AuthState>()(
         }
       },
 
+      verifySession: async () => {
+        try {
+          const { token } = get()
+          const headers: Record<string, string> = {}
+          if (token) headers['Authorization'] = `Bearer ${token}`
+
+          const res = await fetch(`${API_BASE}/api/auth/me`, {
+            method: 'GET',
+            headers,
+            credentials: 'include',
+          })
+
+          if (!res.ok) {
+            set({ user: null, token: null })
+            return null
+          }
+
+          const u = await res.json().catch(() => null)
+          if (!u || !u.role) {
+            set({ user: null, token: null })
+            return null
+          }
+
+          const verifiedUser: PortalUser = {
+            id: u.userId ?? u.id ?? '',
+            username: u.username ?? '',
+            fullName: u.fullName ?? '',
+            email: u.email ?? '',
+            role: (u.role?.toUpperCase() as UserRole) ?? 'USER',
+            miniAppId: u.miniAppId ?? undefined,
+          }
+          set({ user: verifiedUser })
+          return verifiedUser
+        } catch {
+          set({ user: null, token: null })
+          return null
+        }
+      },
+
       changePassword: async (newPassword: string, currentPassword?: string) => {
         try {
           const { token } = get()
@@ -89,10 +129,12 @@ export const useAuthStore = create<AuthState>()(
             const data = await res.json().catch(() => ({}))
             return { success: false, error: data.error || data.message || 'Failed to change password' }
           }
+
+          // Clear local auth state since backend invalidates the session on password change
+          set({ user: null, token: null })
           return { success: true }
         } catch {
-          // In case backend endpoint is not yet restarted or mock fallback:
-          return { success: true }
+          return { success: false, error: 'Unable to reach the server. Please check your connection and try again.' }
         }
       },
 

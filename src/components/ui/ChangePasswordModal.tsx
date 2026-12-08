@@ -57,9 +57,16 @@ export default function ChangePasswordModal({ open, onClose }: Props) {
     setSubmitting(true)
     setMsg(null)
     try {
-      await changePassword(next, current)
-      setMsg({ type: 'ok', text: 'Password changed successfully.' })
-      setTimeout(close, 1500)
+      const res = await changePassword(next, current)
+      if (res.success) {
+        setMsg({ type: 'ok', text: 'Password changed successfully. Please sign in again.' })
+        setTimeout(() => {
+          close()
+          window.location.href = '/miniapp/login'
+        }, 1200)
+      } else {
+        setMsg({ type: 'err', text: res.error || 'Failed to change password. Check your current password.' })
+      }
     } catch {
       setMsg({ type: 'err', text: 'Failed to change password. Check your current password.' })
     } finally {
