@@ -67,42 +67,30 @@ export class AdminApiService {
   private static async request<T>(endpoint: string, options?: RequestInit): Promise<T> {
     const url = `${BASE_URL}${endpoint}`;
 
-    // Read Bearer token from authStore persistence in localStorage if available
-    let token: string | null = null;
-    if (typeof window !== 'undefined') {
-      try {
-        const raw = localStorage.getItem('zemen-miniapp-auth');
-        if (raw) {
-          const parsed = JSON.parse(raw);
-          token = parsed?.state?.token ?? null;
-        }
-      } catch {
-        // ignore JSON parse error
-      }
-    }
-
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
       ...((options?.headers as Record<string, string>) || {}),
     };
 
-    if (token && !headers['Authorization']) {
-      headers['Authorization'] = `Bearer ${token}`;
-    }
-
     const response = await fetch(url, {
       ...options,
       headers,
+      credentials: 'include', // send the __ma_a session cookie
     });
 
     if (!response.ok) {
       let errorMessage = `HTTP error ${response.status}`;
       try {
-        const errorJson = await response.json();
-        errorMessage = errorJson.error || errorJson.message || errorMessage;
-      } catch {
+        // Read the body once as text, then try to parse as JSON.
         const text = await response.text();
-        if (text) errorMessage = text;
+        try {
+          const errorJson = JSON.parse(text);
+          errorMessage = errorJson.error || errorJson.message || errorMessage;
+        } catch {
+          if (text) errorMessage = text;
+        }
+      } catch {
+        // body unreadable — keep the status code message
       }
       throw new Error(errorMessage);
     }
@@ -329,6 +317,44 @@ export class AdminApiService {
       method: 'DELETE',
     });
   }
+
+  static async getAuditLogs(params?: {
+    search?: string;
+    status?: string;
+    action?: string;
+    page?: number;
+    pageSize?: number;
+  }): Promise<{ total: number; page: number; pageSize: number; data: AuditLogEntry[] }> {
+    const q = new URLSearchParams();
+    if (params?.search) q.set('search', params.search);
+    if (params?.status && params.status !== 'All') q.set('status', params.status);
+    if (params?.action && params.action !== 'All') q.set('action', params.action);
+    if (params?.page) q.set('page', String(params.page));
+    if (params?.pageSize) q.set('pageSize', String(params.pageSize));
+    return this.request(`/api/admin/audit-logs?${q.toString()}`);
+  }
+
+  static async getMfaStatus(): Promise<{ enabled: boolean }> {
+    return this.request('/api/admin/settings/mfa');
+  }
+
+  static async setMfaStatus(enabled: boolean): Promise<{ enabled: boolean; message: string }> {
+    return this.request('/api/admin/settings/mfa', {
+      method: 'POST',
+      body: JSON.stringify({ enabled }),
+    });
+  }
+}
+
+export interface AuditLogEntry {
+  id: string;
+  username: string;
+  role?: string | null;
+  action: string;
+  status: string;
+  ipAddress?: string | null;
+  details?: string | null;
+  createdAt: string;
 }
 
 export interface PortalUserAdmin {

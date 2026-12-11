@@ -32,6 +32,11 @@ export default function LoginPage() {
         return;
       }
 
+      if (result.requiresOtp) {
+        router.push('/otp');
+        return;
+      }
+
       const user = useAuthStore.getState().user;
       if (!user) { setError('Login failed: could not retrieve user session.'); return; }
 

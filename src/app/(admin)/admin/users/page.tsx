@@ -14,6 +14,27 @@ export default function AdminUsersPage() {
   const [apps, setApps] = useState<MiniAppAdmin[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [mfaEnabled, setMfaEnabled] = useState<boolean | null>(null);
+  const [togglingMfa, setTogglingMfa] = useState(false);
+
+  useEffect(() => {
+    AdminApiService.getMfaStatus()
+      .then((res) => setMfaEnabled(res.enabled))
+      .catch(() => setMfaEnabled(null));
+  }, []);
+
+  const handleToggleMfa = async () => {
+    if (mfaEnabled === null || togglingMfa) return;
+    setTogglingMfa(true);
+    try {
+      const res = await AdminApiService.setMfaStatus(!mfaEnabled);
+      setMfaEnabled(res.enabled);
+    } catch {
+      alert('Failed to update MFA setting.');
+    } finally {
+      setTogglingMfa(false);
+    }
+  };
 
   // Filters
   const [search, setSearch] = useState('');
@@ -237,6 +258,21 @@ export default function AdminUsersPage() {
 
       {/* Filter and Search Bar */}
       <div className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-4 shadow-sm flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3">
+        {mfaEnabled !== null && (
+          <button
+            type="button"
+            onClick={handleToggleMfa}
+            disabled={togglingMfa}
+            className={`px-3.5 py-2 rounded-xl text-xs font-bold border inline-flex items-center gap-2 transition-colors cursor-pointer disabled:opacity-50 ${
+              mfaEnabled
+                ? 'bg-emerald-500/10 text-emerald-700 border-emerald-500/30 hover:bg-emerald-500/20'
+                : 'bg-amber-500/10 text-amber-700 border-amber-500/30 hover:bg-amber-500/20'
+            }`}
+          >
+            <ShieldCheck className="w-4 h-4" />
+            <span>MFA (Email OTP): {mfaEnabled ? 'ON' : 'OFF'}</span>
+          </button>
+        )}
         {/* Search */}
         <div className="relative flex-1">
           <Search className="w-4 h-4 text-[var(--text-3)] absolute left-3 top-1/2 -translate-y-1/2" />

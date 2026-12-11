@@ -8,7 +8,7 @@ interface Props { open: boolean; onClose: () => void }
 
 function StrengthBar({ password }: { password: string }) {
   const checks = [
-    { label: 'At least 8 characters', pass: password.length >= 8 },
+    { label: 'At least 12 characters', pass: password.length >= 12 },
     { label: 'Uppercase letter',       pass: /[A-Z]/.test(password) },
     { label: 'Lowercase letter',       pass: /[a-z]/.test(password) },
     { label: 'Number',                 pass: /[0-9]/.test(password) },
@@ -41,7 +41,7 @@ export default function ChangePasswordModal({ open, onClose }: Props) {
 
   const { changePassword } = useAuthStore()
 
-  const checks = [next.length >= 8, /[A-Z]/.test(next), /[a-z]/.test(next), /[0-9]/.test(next), /[^A-Za-z0-9]/.test(next)]
+  const checks = [next.length >= 12, /[A-Z]/.test(next), /[a-z]/.test(next), /[0-9]/.test(next), /[^A-Za-z0-9]/.test(next)]
   const allChecks = checks.every(Boolean)
   const match = next === confirm && next.length > 0
   const canSubmit = allChecks && match && current.length > 0

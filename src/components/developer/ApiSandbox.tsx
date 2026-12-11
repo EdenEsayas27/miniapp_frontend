@@ -1,1453 +1,807 @@
-'use client';
+'use client'
 
-import React, { useState, useEffect, useCallback } from 'react';
-import {
-  Play,
-  RefreshCw,
-  CheckCircle2,
-  XCircle,
-  Copy,
-  Check,
-  Zap,
-  ArrowRight,
-  ShieldCheck,
-  AlertTriangle,
-  Code2,
-  Lock,
-  Globe,
-  Sliders,
-  Terminal,
-  FileCode,
-  Layers,
-  RotateCcw,
-  Info,
-  BookOpen,
-  ChevronRight,
-  FileText,
-  Key,
-  Smartphone,
-  Clock,
-} from 'lucide-react';
-import { MiniAppAdmin } from '@/types/miniapp';
-import { AdminApiService } from '@/services/api';
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { Play, Copy, Check, RotateCcw, Loader2, Lock, ChevronDown, ChevronRight, Key } from 'lucide-react'
+import { MiniAppAdmin } from '@/types/miniapp'
 
-interface ApiSandboxProps {
-  app: MiniAppAdmin;
+/* ─────────────────────────────────────────────────────────────────
+   Types
+───────────────────────────────────────────────────────────────── */
+type Method = 'GET' | 'POST'
+type InLoc = 'query' | 'header' | 'body'
 
-  onRequestGoLive?: () => void;
-  onGoToTransactions?: () => void;
+interface Param {
+  name: string
+  in: InLoc
+  required: boolean
+  type: string
+  description: string
+  example?: string
 }
 
-const BASE_URL = (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5164').replace(/\/+$/, '');
-
-type EndpointId = 'generateToken' | 'validate' | 'samplePayment' | 'payment';
-
-interface EndpointConfig {
-  id: EndpointId;
-  name: string;
-  method: 'GET' | 'POST';
-  path: string;
-  summary: string;
-  desc: string;
-  tagColor: string;
-  parameters: {
-    name: string;
-    type: string;
-    in: 'query' | 'header' | 'body';
-    required: boolean;
-    desc: string;
-  }[];
-  responses: {
-    status: number;
-    title: string;
-    example: any;
-  }[];
+interface ResponseExample {
+  status: number
+  description: string
+  body: object
 }
 
-const ENDPOINTS: EndpointConfig[] = [
-  {
-    id: 'generateToken',
-    name: 'Sample Token',
-    method: 'GET',
-    path: '/Test/GenerateSampleUserToken',
-    summary: 'Sandbox helper: Simulate Super App customer launch token',
-    desc: 'Simulates the launch token issued by the Super App so you can test /Validate and /Payment in this sandbox. In production, this token is passed automatically by the Super App upon launch.',
-    tagColor: 'bg-amber-600',
-    parameters: [
-      {
-        name: 'phone',
-        type: 'string',
-        in: 'query',
-        required: false,
-        desc: 'Simulated customer phone number (default: 0911223344).',
-      },
-      {
-        name: 'cif',
-        type: 'string',
-        in: 'query',
-        required: false,
-        desc: 'Simulated customer CIF number (default: CIF0012345).',
-      },
-      {
-        name: 'fullName',
-        type: 'string',
-        in: 'query',
-        required: false,
-        desc: 'Simulated customer full name (default: Abebe Kebede).',
-      },
-      {
-        name: 'email',
-        type: 'string',
-        in: 'query',
-        required: false,
-        desc: 'Optional customer email address (omitted if blank).',
-      },
-    ],
-    responses: [
-      {
-        status: 200,
-        title: 'Test Token Generated',
-        example: {
-          message: 'Use this token in GET /Validate or in POST /Payment',
-          token: 'eyJhbGciOiJIUzI1NiIs...',
-          cif: 'CIF0012345',
-          phone: '0911223344',
-          fullName: 'Abebe Kebede',
+interface EndpointDef {
+  id: string
+  method: Method
+  path: string
+  summary: string
+  description: string
+  params: Param[]
+  defaultBody: object | null   // null for GET-only
+  responses: ResponseExample[]
+}
+
+interface Result {
+  status: number
+  statusText: string
+  timeMs: number
+  body: Record<string, unknown> | string
+  headers: Record<string, string>
+  curl: string
+}
+
+type TabId = 'docs' | 'request' | 'response'
+
+/* ─────────────────────────────────────────────────────────────────
+   Endpoint definitions — single source of truth
+───────────────────────────────────────────────────────────────── */
+const BASE_URL = (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5164').replace(/\/+$/, '')
+
+function makeEndpoints(app: MiniAppAdmin): EndpointDef[] {
+  return [
+    {
+      id: 'generateToken',
+      method: 'GET',
+      path: '/Test/GenerateSampleUserToken',
+      summary: 'Generate Sample Customer Token',
+      description:
+        'Generates a mock JWT exactly as the Zemen Super App issues on mini-app launch. Use the returned `token` to test `/Validate` and `/Payment` without a real mobile device.',
+      params: [
+        { name: 'phone',    in: 'query', required: false, type: 'string', description: 'Simulated customer phone number.', example: '0911223344' },
+        { name: 'cif',      in: 'query', required: false, type: 'string', description: 'Simulated customer CIF number.',   example: 'CIF0012345' },
+        { name: 'fullName', in: 'query', required: false, type: 'string', description: 'Simulated customer full name.',   example: 'Abebe Kebede' },
+        { name: 'email',    in: 'query', required: false, type: 'string', description: 'Optional customer email address.' },
+      ],
+      defaultBody: null,
+      responses: [
+        {
+          status: 200,
+          description: 'Token generated',
+          body: { message: 'Use this token in /Validate or /Payment', token: 'eyJhbGciOiJIUzI1NiIs…', cif: 'CIF0012345', phone: '0911223344', fullName: 'Abebe Kebede' },
         },
-      },
-    ],
-  },
-  {
-    id: 'validate',
-    name: 'Validate Token',
-    method: 'GET',
-    path: '/Validate',
-    summary: 'Verify customer launch token and extract customer identity',
-    desc: 'Validates the single-use JWT launch token passed by the Super App upon mini-app opening. Returns customer profile claims and marks the token as consumed to prevent replay attacks.',
-    tagColor: 'bg-blue-600',
-    parameters: [
-      {
-        name: 'token',
-        type: 'string',
-        in: 'query',
-        required: true,
-        desc: 'Single-use customer launch JWT delivered by the Super App (or pass via Authorization header).',
-      },
-      {
-        name: 'Authorization',
-        type: 'string',
-        in: 'header',
-        required: false,
-        desc: "Alternative: 'Bearer <token>' standard HTTP authorization header.",
-      },
-    ],
-    responses: [
-      {
-        status: 200,
-        title: 'Customer Identity Verified',
-        example: {
-          valid: true,
-          phone: '0911223344',
-          fullName: 'Abebe Kebede',
-          cif: 'CIF0012345',
-          email: 'customer@example.com',
-        },
-      },
-      {
-        status: 401,
-        title: 'Unauthorized / Token Invalid',
-        example: {
-          valid: false,
-          error: 'Token has already been consumed (single-use launch code).',
-        },
-      },
-    ],
-  },
-  {
-    id: 'samplePayment',
-    name: 'Pre-Signed Sample',
-    method: 'GET',
-    path: '/Test/GetSamplePaymentRequest',
-    summary: 'Sandbox helper: Retrieve a mathematically signed payload',
-    desc: 'Generates a ready-to-test PaymentRequestModel payload with a verified HMAC signature computed by the backend for your mini-app.',
-    tagColor: 'bg-purple-600',
-    parameters: [
-      {
-        name: 'companyName',
-        type: 'string',
-        in: 'query',
-        required: true,
-        desc: 'Your registered mini-app name.',
-      },
-      {
-        name: 'amount',
-        type: 'string',
-        in: 'query',
-        required: false,
-        desc: 'Sample payment amount (default: 150.00).',
-      },
-    ],
-    responses: [
-      {
-        status: 200,
-        title: 'Sample Pre-Signed Request',
-        example: {
-          message: 'Copy this payload and POST to /Payment',
-          canonicalString: '1000123456:150.00:Ride Ethiopia:https://ride.et/callback:TXN-...:...',
-          payload: {
-            companyName: 'Ride Ethiopia',
-            amount: '150.00',
-            accountNo: '1000123456',
-            callBackURL: 'https://ride.et/callback',
-            transactionId: 'TXN-1715000001',
-            transactionTime: '1715000000',
-            token: 'eyJh...',
-            signature: 'a8f3b0c51d9e4a7b8c...',
-          },
-        },
-      },
-    ],
-  },
-  {
-    id: 'payment',
-    name: 'Initiate Payment',
-    method: 'POST',
-    path: '/Payment',
-    summary: 'Submit signed payment order and receive paymentToken',
-    desc: 'Called by your backend when customer checks out. Cryptographically validates your HMAC-SHA256 signature, ensures timestamp freshness (<5 min) and uniqueness (transactionId), and returns an encrypted paymentToken JWT for the native Super App sheet.',
-    tagColor: 'bg-emerald-600',
-    parameters: [
-      {
-        name: 'companyName',
-        type: 'string',
-        in: 'body',
-        required: true,
-        desc: 'Registered name of your mini-app (e.g. Ride Ethiopia).',
-      },
-      {
-        name: 'amount',
-        type: 'string',
-        in: 'body',
-        required: true,
-        desc: 'Decimal amount in ETB as string (e.g. "150.00"). Must be > 0.',
-      },
-      {
-        name: 'accountNo',
-        type: 'string',
-        in: 'body',
-        required: true,
-        desc: 'Your corporate holding account where funds will settle.',
-      },
-      {
-        name: 'callBackURL',
-        type: 'string',
-        in: 'body',
-        required: true,
-        desc: 'HTTPS webhook URL for server-to-server settlement confirmation.',
-      },
-      {
-        name: 'transactionId',
-        type: 'string',
-        in: 'body',
-        required: true,
-        desc: 'Merchant unique transaction reference (enforces idempotency).',
-      },
-      {
-        name: 'transactionTime',
-        type: 'string',
-        in: 'body',
-        required: true,
-        desc: 'UTC timestamp (Unix seconds or ISO 8601). Valid within ±5 minutes of server time.',
-      },
-      {
-        name: 'token',
-        type: 'string',
-        in: 'body',
-        required: true,
-        desc: 'Customer launch token received in Phase 1.',
-      },
-      {
-        name: 'signature',
-        type: 'string',
-        in: 'body',
-        required: true,
-        desc: 'HMAC-SHA256 signature over accountNo:amount:companyName:callBackURL:transactionId:transactionTime using your Secret Key.',
-      },
-    ],
-    responses: [
-      {
-        status: 200,
-        title: 'Payment Token Issued',
-        example: {
-          code: '0',
-          message: 'Token Generated Successfully.',
-          token: 'eyJhbGciOiJIUzI1NiIs...jwtPaymentToken...',
-        },
-      },
-      {
-        status: 400,
-        title: 'Bad Request / Skew or Duplicate',
-        example: {
-          error: 'Request expired. Timestamp is older than 5 minutes or skewed into the future.',
-          code: '2007',
-        },
-      },
-      {
-        status: 401,
-        title: 'Invalid Signature',
-        example: {
-          error: 'Invalid signature',
-        },
-      },
-    ],
-  },
-];
-
-export const ApiSandbox: React.FC<ApiSandboxProps> = ({
-  app,
-  onRequestGoLive,
-  onGoToTransactions,
-}) => {
-  const [selectedEndpoint, setSelectedEndpoint] = useState<EndpointId>('generateToken');
-  const [docsTab, setDocsTab] = useState<'params' | 'responses' | 'code'>('params');
-  const [activeResTab, setActiveResTab] = useState<'body' | 'headers' | 'curl'>('body');
-
-  // Shared token state
-  const [userToken, setUserToken] = useState<string>('');
-
-  // Editable Token Generator inputs
-  const [samplePhone, setSamplePhone] = useState<string>('0911223344');
-  const [sampleCif, setSampleCif] = useState<string>('CIF0012345');
-  const [sampleFullName, setSampleFullName] = useState<string>('Abebe Kebede');
-  const [sampleEmail, setSampleEmail] = useState<string>('');
-
-  // Request configs per endpoint
-  const [validateQueryToken, setValidateQueryToken] = useState<string>('');
-  const [validateUseHeader, setValidateUseHeader] = useState<boolean>(false);
-
-  // Payment Form
-  const [paymentFields, setPaymentFields] = useState({
-    companyName: app.uniqueName || app.name || 'demo-store',
-    amount: '150.00',
-    accountNo: app.holdingAccount || '1000999999',
-    callBackURL: 'https://webhook.site/zemen-demo-callback',
-    transactionId: 'TXN-' + Date.now(),
-    transactionTime: new Date().toISOString(),
-    token: '',
-    signature: '',
-  });
-
-  useEffect(() => {
-    setPaymentFields((prev) => ({
-      ...prev,
-      companyName: app.uniqueName || app.name || 'demo-store',
-      accountNo: app.holdingAccount || '1000999999',
-    }));
-  }, [app]);
-
-  const [autoSignHmac, setAutoSignHmac] = useState<boolean>(true);
-
-  // Execution states
-  const [executing, setExecuting] = useState(false);
-  const [responseState, setResponseState] = useState<{
-    status: number;
-    statusText: string;
-    timeMs: number;
-    body: any;
-    headers: Record<string, string>;
-    curl: string;
-  } | null>(null);
-
-  // Settlement Simulation states (Phase 2 full end-to-end simulation)
-  const [settling, setSettling] = useState(false);
-  const [settlementResult, setSettlementResult] = useState<{
-    status: string;
-    flexCubeReference?: string;
-    failureCode?: string;
-    failureReason?: string;
-    callbackPayload?: any;
-    callbackDispatched?: boolean;
-    callbackUrl?: string;
-    message?: string;
-  } | null>(null);
-
-  const handleSimulateSettlement = async (
-    outcome: 'SUCCESS' | 'INSUFFICIENT_FUNDS' | 'CUSTOMER_CANCELLED' | 'INVALID_PIN' | 'TIMEOUT'
-  ) => {
-    setSettling(true);
-    setSettlementResult(null);
-    try {
-      const txnId = paymentFields.transactionId || 'TXN-' + Date.now();
-      const reasons: Record<string, string> = {
-        INSUFFICIENT_FUNDS: 'Customer account has insufficient funds to complete transaction',
-        CUSTOMER_CANCELLED: 'Customer tapped cancel on the Super App PIN sheet',
-        INVALID_PIN: 'Customer entered incorrect 4-digit PIN',
-        TIMEOUT: 'Payment authorization session expired after 5 minutes of inactivity',
-      };
-
-      const res = await AdminApiService.simulateSettlement({
-        transactionId: txnId,
-        outcome: outcome,
-        reason: reasons[outcome],
-      });
-
-      const resAny = res as any;
-      setSettlementResult({
-        status: res.status || outcome,
-        flexCubeReference: res.flexCubeReference || resAny.callbackPayload?.transaction_reference,
-        failureCode: resAny.failureCode || (outcome === 'SUCCESS' ? undefined : outcome),
-        failureReason: resAny.failureReason || reasons[outcome],
-        callbackPayload: resAny.callbackPayload,
-        callbackDispatched: resAny.callbackDispatched,
-        callbackUrl: resAny.callbackUrl,
-        message: res.message,
-      });
-    } catch (e: any) {
-      alert('Simulation error: ' + (e.message || 'Failed to simulate settlement'));
-    } finally {
-      setSettling(false);
-    }
-  };
-
-  const [copiedId, setCopiedId] = useState<string | null>(null);
-
-  const copyToClipboard = (text: string, id: string) => {
-    navigator.clipboard.writeText(text);
-    setCopiedId(id);
-    setTimeout(() => setCopiedId(null), 2000);
-  };
-
-  // Helper to compute HMAC-SHA256 using Web Crypto API
-  const computeHmac = useCallback(async (rawString: string, secretKey: string): Promise<string> => {
-    try {
-      const encoder = new TextEncoder();
-      const keyData = encoder.encode(secretKey);
-      const messageData = encoder.encode(rawString);
-
-      const cryptoKey = await window.crypto.subtle.importKey(
-        'raw',
-        keyData,
-        { name: 'HMAC', hash: 'SHA-256' },
-        false,
-        ['sign']
-      );
-
-      const signatureBuffer = await window.crypto.subtle.sign('HMAC', cryptoKey, messageData);
-      return Array.from(new Uint8Array(signatureBuffer))
-        .map((b) => b.toString(16).padStart(2, '0'))
-        .join('');
-    } catch {
-      return '';
-    }
-  }, []);
-
-  // Canonical string for /Payment (Strict order: accountNo:amount:companyName:callBackURL:transactionId:transactionTime)
-  const canonicalPaymentString = `${paymentFields.accountNo}:${paymentFields.amount}:${paymentFields.companyName}:${paymentFields.callBackURL}:${paymentFields.transactionId}:${paymentFields.transactionTime}`;
-
-  // Keep signature updated with partner's secret key when autoSign is enabled
-  useEffect(() => {
-    if (autoSignHmac && app.encryptionKey) {
-      computeHmac(canonicalPaymentString, app.encryptionKey).then((sig) => {
-        setPaymentFields((prev) => ({ ...prev, signature: sig }));
-      });
-    }
-  }, [autoSignHmac, canonicalPaymentString, app.encryptionKey, computeHmac]);
-
-  // Keep companyName & account in sync with active app
-  useEffect(() => {
-    if (app.name) {
-      setPaymentFields((prev) => ({
-        ...prev,
-        companyName: app.name,
-        accountNo: app.holdingAccount || prev.accountNo,
-      }));
-    }
-  }, [app.name, app.holdingAccount]);
-
-  // Helper: Generate test user token calling backend helper endpoint
-  const fetchSampleUserToken = async () => {
-    try {
-      const paramsObj: Record<string, string> = {
-        cif: sampleCif.trim() || 'CIF0012345',
-        phone: samplePhone.trim() || '0911223344',
-        fullName: sampleFullName.trim() || 'Abebe Kebede',
-      };
-      if (sampleEmail.trim()) {
-        paramsObj.email = sampleEmail.trim();
-      }
-      const queryParams = new URLSearchParams(paramsObj);
-
-      const res = await fetch(`${BASE_URL}/Test/GenerateSampleUserToken?${queryParams.toString()}`);
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const json = await res.json();
-      setUserToken(json.token);
-      setValidateQueryToken(json.token);
-      setPaymentFields((prev) => ({ ...prev, token: json.token }));
-      return json.token;
-    } catch (e: any) {
-      alert('Could not generate sample token: ' + e.message);
-      return null;
-    }
-  };
-
-  // Reset request inputs to defaults
-  const handleReset = () => {
-    if (selectedEndpoint === 'validate') {
-      setValidateQueryToken(userToken);
-    } else if (selectedEndpoint === 'payment') {
-      setPaymentFields({
-        companyName: app.name || 'Ride Ethiopia',
-        amount: '150.00',
-        accountNo: app.holdingAccount || '1000123456',
-        callBackURL: 'https://ride.et/callback',
-        transactionId: 'TXN-' + Date.now(),
+      ],
+    },
+    {
+      id: 'validate',
+      method: 'GET',
+      path: '/Validate',
+      summary: 'Validate Customer Launch Token',
+      description:
+        'Validates the single-use JWT launch token passed by the Super App on mini-app open. Returns customer identity if valid. The token is consumed on first use.',
+      params: [
+        { name: 'Authorization',  in: 'header', required: true,  type: 'string', description: 'Bearer <token> — the customer launch JWT.', example: 'Bearer eyJhbGciOiJIUzI1NiIs…' },
+        { name: 'X-Company-Name', in: 'header', required: true,  type: 'string', description: 'Your registered Mini-App name.',             example: app.name || 'Zemen Demo Store' },
+        { name: 'X-Api-Key',      in: 'header', required: true,  type: 'string', description: 'Your Secret EncryptionKey / Signing Key.',    example: app.encryptionKey || '<your-secret-key>' },
+      ],
+      defaultBody: null,
+      responses: [
+        { status: 200, description: 'Token valid — customer identity returned',   body: { valid: true,  phone: '0911223344', fullName: 'Abebe Kebede', cif: 'CIF0012345' } },
+        { status: 401, description: 'Token invalid or already consumed',          body: { valid: false, error: 'Token has already been consumed (single-use launch code).' } },
+      ],
+    },
+    {
+      id: 'payment',
+      method: 'POST',
+      path: '/Payment',
+      summary: 'Initiate Payment',
+      description:
+        'Called by your backend at checkout. Verifies your HMAC-SHA256 signature, enforces timestamp freshness (±5 min) and transaction uniqueness, then returns an encrypted `paymentToken` for the native Super App payment sheet.',
+      params: [
+        { name: 'companyName',     in: 'body', required: true,  type: 'string', description: 'Your registered Mini-App name.',             example: app.uniqueName || app.name || 'demo-store' },
+        { name: 'amount',          in: 'body', required: true,  type: 'string', description: 'Decimal ETB amount as string.',              example: '150.00' },
+        { name: 'accountNo',       in: 'body', required: true,  type: 'string', description: 'Your corporate holding account.',           example: app.holdingAccount || '1000999999' },
+        { name: 'callBackURL',     in: 'body', required: true,  type: 'string', description: 'HTTPS webhook URL for settlement confirmation.', example: 'https://webhook.site/your-url' },
+        { name: 'transactionId',   in: 'body', required: true,  type: 'string', description: 'Unique merchant transaction reference.',    example: 'TXN-' + Date.now() },
+        { name: 'transactionTime', in: 'body', required: true,  type: 'string', description: 'UTC timestamp (ISO 8601, within ±5 min).', example: new Date().toISOString() },
+        { name: 'token',           in: 'body', required: true,  type: 'string', description: 'Customer launch token from /Validate.',     example: 'eyJhbGciOiJIUzI1NiIs…' },
+        { name: 'signature',       in: 'body', required: true,  type: 'string', description: 'HMAC-SHA256(accountNo:amount:companyName:callBackURL:transactionId:transactionTime, secretKey).', example: '<auto-computed>' },
+      ],
+      defaultBody: {
+        companyName:     app.uniqueName || app.name || 'demo-store',
+        amount:          '150.00',
+        accountNo:       app.holdingAccount || '1000999999',
+        callBackURL:     'https://webhook.site/your-url',
+        transactionId:   'TXN-' + Date.now(),
         transactionTime: new Date().toISOString(),
-        token: userToken,
-        signature: '',
-      });
-    } else if (selectedEndpoint === 'generateToken') {
-      setSamplePhone('0911223344');
-      setSampleCif('CIF0012345');
-      setSampleFullName('Abebe Kebede');
-      setSampleEmail('');
+        token:           '',
+        signature:       '',
+      },
+      responses: [
+        { status: 200, description: 'Payment token issued',           body: { code: '0', message: 'Token Generated Successfully.', token: 'eyJhbGciOiJIUzI1NiIs…' } },
+        { status: 400, description: 'Expired timestamp or duplicate', body: { error: 'Request expired. Timestamp older than 5 minutes.', code: '2007' } },
+        { status: 401, description: 'Signature mismatch',             body: { error: 'Invalid signature' } },
+      ],
+    },
+  ]
+}
+
+/* ─────────────────────────────────────────────────────────────────
+   Helpers
+───────────────────────────────────────────────────────────────── */
+const METHOD_PILL: Record<Method, string> = {
+  GET:  'bg-sky-500/15 text-sky-500 border border-sky-500/30',
+  POST: 'bg-emerald-500/15 text-emerald-500 border border-emerald-500/30',
+}
+
+function StatusBadge({ code }: { code: number }) {
+  const ok = code >= 200 && code < 300
+  return (
+    <span className={`px-1.5 py-0.5 rounded text-[11px] font-bold font-mono ${ok ? 'bg-emerald-500/15 text-emerald-500' : 'bg-red-500/15 text-red-500'}`}>
+      {code}
+    </span>
+  )
+}
+
+function CopyBtn({ text, label = 'Copy' }: { text: string; label?: string }) {
+  const [done, setDone] = useState(false)
+  return (
+    <button
+      type="button"
+      onClick={async () => { try { await navigator.clipboard.writeText(text); setDone(true); setTimeout(() => setDone(false), 1400) } catch {} }}
+      className="inline-flex items-center gap-1 h-6 px-2 rounded text-[11px] font-medium text-[var(--text-3)] hover:text-[var(--text)] hover:bg-[var(--surface-2)] transition-colors"
+    >
+      {done ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
+      {done ? 'Copied' : label}
+    </button>
+  )
+}
+
+function highlight(json: string): string {
+  const esc = json.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+  return esc.replace(
+    /("(\\u[\da-fA-F]{4}|\\[^u]|[^\\"])*"(\s*:)?|\b(true|false|null)\b|-?\d+(?:\.\d*)?(?:[eE][+-]?\d+)?)/g,
+    m => {
+      if (m.endsWith(':')) return `<span class="text-[var(--red)]">${m}</span>`
+      if (m.startsWith('"')) return `<span class="text-emerald-400">${m}</span>`
+      if (m === 'true' || m === 'false') return `<span class="text-fuchsia-400">${m}</span>`
+      if (m === 'null') return `<span class="text-slate-500">${m}</span>`
+      return `<span class="text-amber-300">${m}</span>`
+    },
+  )
+}
+
+/* Editable code block — click to edit, renders highlighted when not focused */
+function CodeEditor({ value, onChange, minRows = 6 }: { value: string; onChange: (v: string) => void; minRows?: number }) {
+  const [editing, setEditing] = useState(false)
+  const ref = useRef<HTMLTextAreaElement>(null)
+
+  useEffect(() => {
+    if (editing && ref.current) {
+      ref.current.focus()
+      const len = ref.current.value.length
+      ref.current.setSelectionRange(len, len)
     }
-  };
+  }, [editing])
 
-  // Execute Endpoint
-  const handleExecute = async () => {
-    setExecuting(true);
-    setResponseState(null);
-    const startTime = performance.now();
+  const cls = `w-full font-mono text-[12px] leading-[1.6] p-3 rounded-b-xl bg-slate-950 outline-none`
 
-    try {
-      let url = `${BASE_URL}`;
-      let method = 'GET';
-      let headers: Record<string, string> = {
-        'Accept': 'application/json',
-      };
-      let bodyData: any = null;
-
-      if (selectedEndpoint === 'validate') {
-        const tok = validateQueryToken.trim() || userToken.trim();
-        if (!tok) {
-          alert('Please enter or generate a token to test /Validate!');
-          setExecuting(false);
-          return;
-        }
-
-        if (validateUseHeader) {
-          url += '/Validate';
-          headers['Authorization'] = `Bearer ${tok}`;
-        } else {
-          url += `/Validate?token=${encodeURIComponent(tok)}`;
-        }
-      } else if (selectedEndpoint === 'payment') {
-        url += '/Payment';
-        method = 'POST';
-        headers['Content-Type'] = 'application/json';
-        bodyData = {
-          companyName: paymentFields.companyName,
-          amount: paymentFields.amount,
-          accountNo: paymentFields.accountNo,
-          callBackURL: paymentFields.callBackURL,
-          transactionId: paymentFields.transactionId,
-          transactionTime: paymentFields.transactionTime,
-          token: paymentFields.token || userToken,
-          signature: paymentFields.signature,
-        };
-      } else if (selectedEndpoint === 'generateToken') {
-        const paramsObj: Record<string, string> = {
-          cif: sampleCif.trim() || 'CIF0012345',
-          phone: samplePhone.trim() || '0911223344',
-          fullName: sampleFullName.trim() || 'Abebe Kebede',
-        };
-        if (sampleEmail.trim()) {
-          paramsObj.email = sampleEmail.trim();
-        }
-        const queryParams = new URLSearchParams(paramsObj);
-        url += `/Test/GenerateSampleUserToken?${queryParams.toString()}`;
-      } else if (selectedEndpoint === 'samplePayment') {
-        url += `/Test/GetSamplePaymentRequest?companyName=${encodeURIComponent(app.name)}&amount=150.00`;
-      }
-
-      // Build curl string
-      let curlCmd = `curl -X ${method} "${url}"`;
-      Object.entries(headers).forEach(([k, v]) => {
-        curlCmd += ` \\\n  -H "${k}: ${v}"`;
-      });
-      if (bodyData) {
-        curlCmd += ` \\\n  -d '${JSON.stringify(bodyData, null, 2)}'`;
-      }
-
-      // Execute fetch
-      const fetchOpts: RequestInit = {
-        method,
-        headers,
-      };
-      if (bodyData) {
-        fetchOpts.body = JSON.stringify(bodyData);
-      }
-
-      const res = await fetch(url, fetchOpts);
-      const timeMs = Math.round(performance.now() - startTime);
-
-      // Collect response headers
-      const resHeaders: Record<string, string> = {};
-      res.headers.forEach((v, k) => {
-        resHeaders[k] = v;
-      });
-
-      let jsonBody: any;
-      try {
-        jsonBody = await res.json();
-      } catch {
-        jsonBody = await res.text();
-      }
-
-      // If we called generateToken, auto-fill token in other tabs
-      if (selectedEndpoint === 'generateToken' && jsonBody.token) {
-        setUserToken(jsonBody.token);
-        setValidateQueryToken(jsonBody.token);
-        setPaymentFields((prev) => ({ ...prev, token: jsonBody.token }));
-      }
-
-      // If we called samplePayment, auto-fill paymentFields
-      if (selectedEndpoint === 'samplePayment' && jsonBody.payload) {
-        setPaymentFields({
-          companyName: jsonBody.payload.companyName || app.name,
-          amount: jsonBody.payload.amount || '150.00',
-          accountNo: jsonBody.payload.accountNo || '1000123456',
-          callBackURL: jsonBody.payload.callBackURL || 'https://ride.et/callback',
-          transactionId: jsonBody.payload.transactionId || 'TXN-' + Date.now(),
-          transactionTime: jsonBody.payload.transactionTime || new Date().toISOString(),
-          token: jsonBody.payload.token || userToken,
-          signature: jsonBody.payload.signature || '',
-        });
-      }
-
-      setResponseState({
-        status: res.status,
-        statusText: res.statusText || (res.ok ? 'OK' : 'Error'),
-        timeMs,
-        body: jsonBody,
-        headers: resHeaders,
-        curl: curlCmd,
-      });
-    } catch (err: any) {
-      setResponseState({
-        status: 0,
-        statusText: 'Network Error',
-        timeMs: 0,
-        body: { error: err.message || 'Failed to reach API endpoint.' },
-        headers: {},
-        curl: '',
-      });
-    } finally {
-      setExecuting(false);
-    }
-  };
-
-  const curr = ENDPOINTS.find((e) => e.id === selectedEndpoint) || ENDPOINTS[0];
+  if (editing) {
+    return (
+      <textarea
+        ref={ref}
+        value={value}
+        onChange={e => onChange(e.target.value)}
+        onBlur={() => setEditing(false)}
+        spellCheck={false}
+        rows={Math.max(minRows, value.split('\n').length + 1)}
+        className={`${cls} text-slate-100 resize-none caret-white`}
+      />
+    )
+  }
 
   return (
-    <div className="space-y-6 pb-12">
-      {/* 1. Header (Clean, professional, matching dev.zemenbank.et/sandbox) */}
-      <div className="bg-white border border-[var(--border)] rounded-2xl p-5 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2">
-            <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse" />
-            <h2 className="text-base font-bold text-[var(--text)]">API Sandbox &amp; Reference</h2>
-          </div>
-          <p className="text-xs text-[var(--text-3)] mt-0.5">
-            Interactive side-by-side API documentation and sandbox testing studio. Inspect endpoint schemas and test real HTTP requests in real-time.
-          </p>
-        </div>
+    <pre
+      role="textbox"
+      tabIndex={0}
+      title="Click to edit"
+      onFocus={() => setEditing(true)}
+      onClick={() => setEditing(true)}
+      onKeyDown={e => { if (e.key === 'Enter' || e.key === 'F2') { e.preventDefault(); setEditing(true) } }}
+      className={`${cls} text-slate-100 cursor-text overflow-x-auto whitespace-pre`}
+      dangerouslySetInnerHTML={{ __html: highlight(value) }}
+    />
+  )
+}
 
-        {userToken && (
-          <div className="flex items-center gap-2 text-xs font-mono bg-emerald-50 text-emerald-800 px-3 py-1.5 rounded-xl border border-emerald-200">
-            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-            <span>Active Test Token Loaded</span>
-          </div>
-        )}
+/* HMAC via Web Crypto */
+async function computeHmac(message: string, secret: string): Promise<string> {
+  try {
+    const enc = new TextEncoder()
+    const key = await window.crypto.subtle.importKey('raw', enc.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign'])
+    const sig = await window.crypto.subtle.sign('HMAC', key, enc.encode(message))
+    return Array.from(new Uint8Array(sig)).map(b => b.toString(16).padStart(2, '0')).join('')
+  } catch { return '' }
+}
+
+/* ─────────────────────────────────────────────────────────────────
+   Main component
+───────────────────────────────────────────────────────────────── */
+interface ApiSandboxProps {
+  app: MiniAppAdmin
+  onRequestGoLive?: () => void
+  onGoToTransactions?: () => void
+}
+
+export function ApiSandbox({ app }: ApiSandboxProps) {
+  const endpoints = makeEndpoints(app)
+
+  const [selId,   setSel]   = useState(endpoints[0].id)
+  const [tab,     setTab]   = useState<TabId>('docs')
+  const [result,  setResult] = useState<Result | null>(null)
+  const [running, setRunning] = useState(false)
+
+  /* Per-endpoint body drafts (JSON string) */
+  const [drafts, setDrafts] = useState<Record<string, string>>(() => {
+    const init: Record<string, string> = {}
+    for (const ep of endpoints) {
+      if (ep.defaultBody) init[ep.id] = JSON.stringify(ep.defaultBody, null, 2)
+    }
+    return init
+  })
+
+  /* Header/query drafts for GET endpoints */
+  const [headerDrafts, setHeaderDrafts] = useState<Record<string, Record<string, string>>>(() => {
+    const init: Record<string, Record<string, string>> = {}
+    for (const ep of endpoints) {
+      const editableParams = ep.params.filter(p => p.in === 'header' || p.in === 'query')
+      if (editableParams.length) {
+        init[ep.id] = Object.fromEntries(editableParams.map(p => [p.name, p.example ?? '']))
+      }
+    }
+    return init
+  })
+
+  /* Active token propagation: when generateToken succeeds, store it and auto-fill dependent endpoints */
+  const [activeToken, setActiveToken] = useState('')
+
+  const ep = endpoints.find(e => e.id === selId)!
+
+  /* Auto-recompute HMAC signature whenever the payment body changes */
+  useEffect(() => {
+    if (selId !== 'payment' || !app.encryptionKey) return
+    const draft = drafts['payment']
+    if (!draft) return
+    try {
+      const parsed = JSON.parse(draft) as Record<string, string>
+      const { accountNo = '', amount = '', companyName = '', callBackURL = '', transactionId = '', transactionTime = '' } = parsed
+      const canonical = `${accountNo}:${amount}:${companyName}:${callBackURL}:${transactionId}:${transactionTime}`
+      computeHmac(canonical, app.encryptionKey).then(sig => {
+        if (!sig) return
+        const updated = { ...parsed, signature: sig }
+        setDrafts(d => ({ ...d, payment: JSON.stringify(updated, null, 2) }))
+      })
+    } catch { /* invalid JSON mid-edit */ }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [app.encryptionKey]) // only re-sign when the key changes; user edits trigger it via blur
+
+  /* When active token changes, inject it into validate headers and payment body */
+  useEffect(() => {
+    if (!activeToken) return
+    setHeaderDrafts(h => ({
+      ...h,
+      validate: { ...h['validate'], Authorization: `Bearer ${activeToken}` },
+    }))
+    try {
+      const parsed = JSON.parse(drafts['payment'] || '{}') as Record<string, string>
+      setDrafts(d => ({ ...d, payment: JSON.stringify({ ...parsed, token: activeToken }, null, 2) }))
+    } catch {}
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeToken])
+
+  /* Reset draft to default */
+  const resetDraft = useCallback(() => {
+    if (ep.defaultBody) {
+      setDrafts(d => ({ ...d, [ep.id]: JSON.stringify(ep.defaultBody, null, 2) }))
+    } else {
+      const editableParams = ep.params.filter(p => p.in === 'header' || p.in === 'query')
+      if (editableParams.length) {
+        setHeaderDrafts(h => ({
+          ...h,
+          [ep.id]: Object.fromEntries(editableParams.map(p => [p.name, p.example ?? ''])),
+        }))
+      }
+    }
+    setResult(null)
+  }, [ep])
+
+  /* Visitor simulation: used on the public /developer page (DEMO_APP, no real auth session).
+     All logic runs in the browser — zero backend calls. */
+  const isVisitor = app.id === 'demo-miniapp-001'
+  const [simUsedJtis, setSimUsedJtis] = useState<Set<string>>(new Set())
+  const [simUsedTxns, setSimUsedTxns] = useState<Set<string>>(new Set())
+
+  const makeFakeToken = useCallback(() => {
+    const b64u = (o: object) =>
+      btoa(unescape(encodeURIComponent(JSON.stringify(o))))
+        .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+    const hd = headerDrafts['generateToken'] ?? {}
+    const phone    = (hd['phone']    ?? '0911223344').trim()
+    const cif      = (hd['cif']      ?? 'CIF0012345').trim()
+    const fullName = (hd['fullName'] ?? 'Abebe Kebede').trim()
+    const email    = (hd['email']    ?? '').trim()
+    const now = Math.floor(Date.now() / 1000)
+    const payload: Record<string, unknown> = {
+      sub: phone, phone, fullName, cif,
+      jti: `sim-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      iat: now, exp: now + 300, env: 'visitor-sandbox',
+    }
+    if (email) payload.email = email
+    return `${b64u({ alg: 'HS256', typ: 'JWT' })}.${b64u(payload)}.sandbox_sig`
+  }, [headerDrafts])
+
+  const executeVisitor = useCallback(async (): Promise<Result> => {
+    const t0 = performance.now()
+    const secretKey = app.encryptionKey || 'SIMULATED_BROWSER_DEMO_KEY'
+
+    if (ep.id === 'generateToken') {
+      const tok = makeFakeToken()
+      setActiveToken(tok)
+      return {
+        status: 200, statusText: 'OK (Simulated)', timeMs: Math.max(2, Math.round(performance.now() - t0)),
+        body: { simulated: true, message: 'Browser-simulated token (no backend call). Real tokens come from the Zemen Super App.', token: tok },
+        headers: { 'x-sandbox-mode': 'client-simulation' }, curl: '',
+      }
+    }
+
+    if (ep.id === 'validate') {
+      const hd = headerDrafts['validate'] ?? {}
+      const authHeader = (hd['Authorization'] ?? '').trim()
+      const tok = authHeader.replace(/^Bearer\s+/i, '') || activeToken
+      try {
+        const parts = tok.split('.')
+        const dec = JSON.parse(decodeURIComponent(escape(atob(parts[1].replace(/-/g, '+').replace(/_/g, '/'))))) as Record<string, unknown>
+        if (dec.jti && simUsedJtis.has(String(dec.jti))) {
+          return { status: 401, statusText: 'Unauthorized (Simulated)', timeMs: Math.max(2, Math.round(performance.now() - t0)), body: { valid: false, error: 'Token has already been consumed (single-use launch code).' }, headers: {}, curl: '' }
+        }
+        if (dec.jti) setSimUsedJtis(s => new Set(s).add(String(dec.jti)))
+        return {
+          status: 200, statusText: 'OK (Simulated)', timeMs: Math.max(2, Math.round(performance.now() - t0)),
+          body: { simulated: true, valid: true, phone: dec.phone, fullName: dec.fullName, cif: dec.cif, ...(dec.email ? { email: dec.email } : {}) },
+          headers: {}, curl: '',
+        }
+      } catch {
+        return { status: 401, statusText: 'Unauthorized (Simulated)', timeMs: Math.max(2, Math.round(performance.now() - t0)), body: { valid: false, error: 'Invalid launch token format.' }, headers: {}, curl: '' }
+      }
+    }
+
+    // Payment simulation
+    try {
+      const parsed = JSON.parse(drafts['payment'] || '{}') as Record<string, string>
+      const { accountNo = '', amount = '', companyName = '', callBackURL = '', transactionId = '', transactionTime = '' } = parsed
+      const canonical = `${accountNo}:${amount}:${companyName}:${callBackURL}:${transactionId}:${transactionTime}`
+      const expectedSig = await computeHmac(canonical, secretKey)
+      const txnId = transactionId.trim()
+      if (simUsedTxns.has(txnId)) {
+        return { status: 400, statusText: 'Bad Request (Simulated)', timeMs: Math.max(2, Math.round(performance.now() - t0)), body: { error: 'Duplicate transactionId', code: '2006' }, headers: {}, curl: '' }
+      }
+      if (!parsed.signature || parsed.signature.toLowerCase() !== expectedSig.toLowerCase()) {
+        return { status: 401, statusText: 'Unauthorized (Simulated)', timeMs: Math.max(2, Math.round(performance.now() - t0)), body: { error: 'Invalid signature' }, headers: {}, curl: '' }
+      }
+      setSimUsedTxns(s => new Set(s).add(txnId))
+      return {
+        status: 200, statusText: 'OK (Simulated)', timeMs: Math.max(2, Math.round(performance.now() - t0)),
+        body: { simulated: true, code: '0', message: 'Token Generated Successfully.', token: `sim_pay_${btoa(txnId).replace(/=/g, '')}.sim_jwt` },
+        headers: {}, curl: '',
+      }
+    } catch {
+      return { status: 400, statusText: 'Bad Request (Simulated)', timeMs: 0, body: { error: 'Invalid request body JSON.' }, headers: {}, curl: '' }
+    }
+  }, [ep, app.encryptionKey, headerDrafts, drafts, activeToken, makeFakeToken, simUsedJtis, simUsedTxns])
+
+  /* Execute */
+  const execute = useCallback(async () => {
+    setRunning(true)
+    setResult(null)
+    const t0 = performance.now()
+
+    try {
+      /* ── Visitor (public /developer page): simulate entirely in-browser ── */
+      if (isVisitor) {
+        const simResult = await executeVisitor()
+        setResult(simResult)
+        setTab('response')
+        return
+      }
+
+      /* ── Authenticated partner sandbox: real backend calls ── */
+      let url = BASE_URL
+      const reqHeaders: Record<string, string> = { Accept: 'application/json' }
+      let bodyData: Record<string, unknown> | null = null
+      let method: string = ep.method
+
+      if (ep.id === 'generateToken') {
+        const q = new URLSearchParams()
+        for (const p of ep.params.filter(p => p.in === 'query')) {
+          const v = (headerDrafts[ep.id]?.[p.name] ?? p.example ?? '').trim()
+          if (v) q.set(p.name, v)
+        }
+        url += `/Test/GenerateSampleUserToken?${q}`
+      } else if (ep.id === 'validate') {
+        url += '/Validate'
+        const hd = headerDrafts['validate'] ?? {}
+        for (const p of ep.params.filter(p => p.in === 'header')) {
+          const v = (hd[p.name] ?? '').trim()
+          if (v) reqHeaders[p.name] = v
+        }
+      } else {
+        url += '/Payment'
+        method = 'POST'
+        reqHeaders['Content-Type'] = 'application/json'
+        try { bodyData = JSON.parse(drafts['payment'] || '{}') as Record<string, unknown> } catch { bodyData = {} }
+      }
+
+      /* Build cURL */
+      let curl = `curl -X ${method} "${url}"`
+      for (const [k, v] of Object.entries(reqHeaders)) curl += ` \\\n  -H "${k}: ${v}"`
+      if (bodyData) curl += ` \\\n  -d '${JSON.stringify(bodyData, null, 2)}'`
+
+      /* Fetch */
+      const res = await fetch(url, {
+        method, headers: reqHeaders, credentials: 'include',
+        ...(bodyData ? { body: JSON.stringify(bodyData) } : {}),
+      })
+      const ms = Math.round(performance.now() - t0)
+      const resHeaders: Record<string, string> = {}
+      res.headers.forEach((v, k) => { resHeaders[k] = v })
+      const text = await res.text()
+      let parsed: Record<string, unknown> | string
+      try { parsed = JSON.parse(text) as Record<string, unknown> } catch { parsed = text }
+
+      if (ep.id === 'generateToken' && typeof parsed === 'object' && 'token' in parsed) {
+        setActiveToken(String(parsed.token))
+      }
+
+      setResult({ status: res.status, statusText: res.statusText || (res.ok ? 'OK' : 'Error'), timeMs: ms, body: parsed, headers: resHeaders, curl })
+      setTab('response')
+    } catch (err: unknown) {
+      setResult({ status: 0, statusText: 'Network Error', timeMs: 0, body: { error: err instanceof Error ? err.message : 'Request failed' }, headers: {}, curl: '' })
+      setTab('response')
+    } finally {
+      setRunning(false)
+    }
+  }, [ep, drafts, headerDrafts, isVisitor, executeVisitor])
+
+  /* ── Render ── */
+  return (
+    <div
+      className="flex rounded-2xl border border-[var(--border)] overflow-hidden"
+      style={{ minHeight: 620 }}
+    >
+      {/* ── Left: endpoint list ───────────────────────────────────── */}
+      <div className="hidden lg:flex flex-col w-56 shrink-0 border-r border-[var(--border)] bg-[var(--surface)] overflow-y-auto">
+        <div className="px-3 pt-3 pb-2 text-[10px] font-semibold uppercase tracking-widest text-[var(--text-4)]">
+          Endpoints
+        </div>
+        {endpoints.map(e => {
+          const active = e.id === selId
+          return (
+            <button
+              key={e.id}
+              type="button"
+              onClick={() => { setSel(e.id); setTab('docs'); setResult(null) }}
+              className={`w-full text-left px-3 py-2.5 flex flex-col gap-1 border-l-2 transition-colors ${
+                active
+                  ? 'border-[var(--red)] bg-[var(--red)]/5 text-[var(--text)]'
+                  : 'border-transparent text-[var(--text-3)] hover:bg-[var(--surface-2)] hover:text-[var(--text)]'
+              }`}
+            >
+              <div className="flex items-center gap-2">
+                <span className={`font-mono font-extrabold text-[9px] px-1.5 py-0.5 rounded uppercase ${METHOD_PILL[e.method]}`}>
+                  {e.method}
+                </span>
+                <span className="text-[12px] font-semibold truncate">{e.summary}</span>
+              </div>
+              <code className="text-[10px] font-mono text-[var(--text-4)] truncate pl-0.5">{e.path}</code>
+            </button>
+          )
+        })}
       </div>
 
-      {/* 2. Unified 3-Column Studio matching dev.zemenbank.et:3000/sandbox */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-        {/* Left Column: Endpoints Navigation (2.5 / 12 cols) */}
-        <div className="lg:col-span-3 bg-white border border-[var(--border)] rounded-2xl p-3 shadow-xs space-y-1">
-          <div className="px-2.5 py-1.5 flex items-center justify-between">
-            <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--text-3)]">
-              Endpoints
-            </span>
-            <span className="text-[10px] font-mono text-slate-400">{ENDPOINTS.length} APIs</span>
-          </div>
+      {/* ── Right: work area ─────────────────────────────────────── */}
+      <div className="flex-1 min-w-0 flex flex-col bg-[var(--surface)]">
 
-          <nav className="space-y-1">
-            {ENDPOINTS.map((ep) => {
-              const isSelected = selectedEndpoint === ep.id;
-              return (
-                <button
-                  key={ep.id}
-                  type="button"
-                  onClick={() => {
-                    setSelectedEndpoint(ep.id);
-                    setResponseState(null);
-                  }}
-                  className={`w-full text-left p-2.5 rounded-xl text-xs font-medium transition-all cursor-pointer flex flex-col gap-1 border ${
-                    isSelected
-                      ? 'bg-slate-900 text-white border-slate-900 shadow-xs'
-                      : 'bg-white hover:bg-slate-50 border-transparent text-slate-700'
-                  }`}
-                >
-                  <div className="flex items-center gap-2">
-                    <span
-                      className={`font-mono font-bold text-[9px] px-1.5 py-0.5 rounded uppercase ${
-                        isSelected ? 'bg-white text-slate-900' : `${ep.tagColor} text-white`
-                      }`}
-                    >
-                      {ep.method}
-                    </span>
-                    <span className="font-semibold truncate">{ep.name}</span>
-                  </div>
-                  <code
-                    className={`text-[10px] font-mono truncate ${
-                      isSelected ? 'text-slate-300' : 'text-slate-500'
-                    }`}
-                  >
-                    {ep.path}
-                  </code>
-                </button>
-              );
-            })}
-          </nav>
+        {/* URL bar */}
+        <div className="shrink-0 flex items-center gap-2 px-4 py-2.5 border-b border-[var(--border)] bg-[var(--surface-2)]">
+          <span className={`font-mono font-extrabold text-[10px] px-2 py-0.5 rounded border uppercase shrink-0 ${METHOD_PILL[ep.method]}`}>
+            {ep.method}
+          </span>
+          <code className="flex-1 font-mono text-[13px] text-[var(--text)] truncate">{BASE_URL}<span className="font-bold">{ep.path}</span></code>
+          <button
+            type="button"
+            onClick={resetDraft}
+            title="Reset"
+            className="shrink-0 p-1.5 rounded hover:bg-[var(--surface)] text-[var(--text-3)] transition-colors"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={execute}
+            disabled={running}
+            className="shrink-0 inline-flex items-center gap-1.5 h-8 px-4 rounded bg-[var(--red)] hover:bg-[var(--red-hover)] text-white text-[12px] font-semibold transition-colors disabled:opacity-50"
+          >
+            {running ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Play className="w-3.5 h-3.5" />}
+            {running ? 'Sending…' : 'Send'}
+          </button>
         </div>
 
-        {/* Center Column: Endpoint Reference & Schema Documentation (4.5 / 12 cols) */}
-        <div className="lg:col-span-4 bg-white border border-[var(--border)] rounded-2xl shadow-xs overflow-hidden flex flex-col min-h-[550px]">
-          {/* Header */}
-          <div className="p-4 border-b border-[var(--border)] bg-slate-50/70">
-            <div className="flex items-center gap-2 mb-1">
-              <span className={`px-2 py-0.5 rounded font-mono font-bold text-[10px] text-white ${curr.tagColor}`}>
-                {curr.method}
-              </span>
-              <code className="text-xs font-bold text-slate-900 font-mono">{curr.path}</code>
-            </div>
-            <h3 className="text-sm font-bold text-[var(--text)]">{curr.summary}</h3>
-            <p className="text-xs text-[var(--text-3)] mt-1 leading-relaxed">{curr.desc}</p>
-          </div>
-
-          {/* Docs Sub-tabs */}
-          <div className="flex items-center border-b border-[var(--border)] px-4 bg-white text-xs">
+        {/* Tab bar */}
+        <div className="shrink-0 flex items-end gap-0 px-4 border-b border-[var(--border)] bg-[var(--surface)]">
+          {(['docs', 'request', 'response'] as TabId[]).map(t => (
             <button
+              key={t}
               type="button"
-              onClick={() => setDocsTab('params')}
-              className={`py-2 px-2.5 font-semibold border-b-2 transition-colors cursor-pointer text-[11px] ${
-                docsTab === 'params'
-                  ? 'border-[var(--red)] text-[var(--red)]'
-                  : 'border-transparent text-slate-500 hover:text-slate-800'
+              onClick={() => setTab(t)}
+              className={`h-10 px-4 -mb-px border-b-2 text-[13px] font-medium transition-colors capitalize ${
+                tab === t
+                  ? 'border-[var(--red)] text-[var(--text)]'
+                  : 'border-transparent text-[var(--text-3)] hover:text-[var(--text)]'
               }`}
             >
-              Parameters ({curr.parameters.length})
-            </button>
-            <button
-              type="button"
-              onClick={() => setDocsTab('responses')}
-              className={`py-2 px-2.5 font-semibold border-b-2 transition-colors cursor-pointer text-[11px] ${
-                docsTab === 'responses'
-                  ? 'border-[var(--red)] text-[var(--red)]'
-                  : 'border-transparent text-slate-500 hover:text-slate-800'
-              }`}
-            >
-              Responses ({curr.responses.length})
-            </button>
-            <button
-              type="button"
-              onClick={() => setDocsTab('code')}
-              className={`py-2 px-2.5 font-semibold border-b-2 transition-colors cursor-pointer text-[11px] ${
-                docsTab === 'code'
-                  ? 'border-[var(--red)] text-[var(--red)]'
-                  : 'border-transparent text-slate-500 hover:text-slate-800'
-              }`}
-            >
-              cURL Example
-            </button>
-          </div>
-
-          {/* Docs Content Area */}
-          <div className="p-4 flex-1 text-xs space-y-4 overflow-y-auto max-h-[580px]">
-            {docsTab === 'params' && (
-              <div className="space-y-3">
-                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
-                  Request Specifications
-                </span>
-
-                <div className="space-y-2.5">
-                  {curr.parameters.map((p) => (
-                    <div key={p.name} className="p-3 bg-slate-50 rounded-xl border border-slate-200 space-y-1">
-                      <div className="flex items-center justify-between">
-                        <code className="font-mono font-bold text-slate-900 text-xs">{p.name}</code>
-                        <div className="flex items-center gap-1.5">
-                          <span className="text-[9px] font-mono uppercase bg-slate-200 text-slate-700 px-1 rounded">
-                            {p.in}
-                          </span>
-                          <span
-                            className={`text-[9px] font-semibold px-1.5 rounded ${
-                              p.required
-                                ? 'bg-red-50 text-red-700 font-bold'
-                                : 'bg-slate-100 text-slate-500'
-                            }`}
-                          >
-                            {p.required ? 'required' : 'optional'}
-                          </span>
-                        </div>
-                      </div>
-                      <p className="text-[11px] text-[var(--text-3)] leading-relaxed">{p.desc}</p>
-                    </div>
-                  ))}
-                </div>
-
-                {curr.id === 'payment' && (
-                  <div className="p-3 bg-amber-50/70 border border-amber-200 rounded-xl space-y-1.5 text-xs text-amber-900">
-                    <span className="font-bold flex items-center gap-1 text-[11px]">
-                      <Key className="w-3.5 h-3.5 text-amber-700" />
-                      HMAC Signing Canonical Format:
-                    </span>
-                    <div className="p-2 bg-white rounded border border-amber-300 font-mono text-[10px] select-all break-all text-amber-950 font-bold">
-                      accountNo:amount:companyName:callBackURL:transactionId:transactionTime
-                    </div>
-                  </div>
-                )}
-              </div>
-            )}
-
-            {docsTab === 'responses' && (
-              <div className="space-y-3">
-                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
-                  Expected Responses
-                </span>
-
-                <div className="space-y-3">
-                  {curr.responses.map((r) => (
-                    <div key={r.status} className="border border-slate-200 rounded-xl overflow-hidden bg-slate-900 text-slate-100 font-mono text-[11px]">
-                      <div className="p-2.5 bg-slate-800 flex items-center justify-between border-b border-slate-700">
-                        <div className="flex items-center gap-2">
-                          <span
-                            className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
-                              r.status === 200
-                                ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
-                                : 'bg-rose-500/20 text-rose-400 border border-rose-500/30'
-                            }`}
-                          >
-                            {r.status}
-                          </span>
-                          <span className="text-slate-300 text-xs font-sans font-semibold">{r.title}</span>
-                        </div>
-                      </div>
-                      <pre className="p-3 overflow-x-auto text-emerald-300 leading-relaxed text-[11px]">
-                        {JSON.stringify(r.example, null, 2)}
-                      </pre>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {docsTab === 'code' && (
-              <div className="space-y-3">
-                <div className="flex items-center justify-between">
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                    Terminal cURL
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const curl = curr.method === 'GET'
-                        ? `curl -X GET "${BASE_URL}${curr.path}"`
-                        : `curl -X POST "${BASE_URL}${curr.path}" \\\n  -H "Content-Type: application/json" \\\n  -d '{\\n    "companyName": "${app.name}",\\n    "amount": "150.00"\\n  }'`;
-                      copyToClipboard(curl, 'curlDocs');
-                    }}
-                    className="text-[10px] font-bold text-blue-600 hover:underline cursor-pointer"
-                  >
-                    {copiedId === 'curlDocs' ? 'Copied' : 'Copy cURL'}
-                  </button>
-                </div>
-
-                <pre className="p-3 bg-slate-900 text-sky-300 rounded-xl font-mono text-[11px] leading-relaxed overflow-x-auto whitespace-pre-wrap">
-                  {curr.method === 'GET'
-                    ? `curl -X GET "${BASE_URL}${curr.path}" \\\n  -H "Accept: application/json"`
-                    : `curl -X POST "${BASE_URL}${curr.path}" \\\n  -H "Content-Type: application/json" \\\n  -d '{\n    "companyName": "${app.name}",\n    "amount": "150.00",\n    "accountNo": "${app.holdingAccount || '1000123456'}",\n    "callBackURL": "https://api.partner.et/webhook",\n    "transactionId": "TXN-${Date.now()}",\n    "transactionTime": "${Math.floor(Date.now() / 1000)}",\n    "token": "<userLaunchToken>",\n    "signature": "<calculatedHmac>"\n  }'`}
-                </pre>
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* Right Column: Live Request Runner & Response Inspector (5 / 12 cols) */}
-        <div className="lg:col-span-5 bg-white border border-[var(--border)] rounded-2xl shadow-xs overflow-hidden flex flex-col min-h-[550px]">
-          {/* Runner Header */}
-          <div className="p-4 border-b border-[var(--border)] bg-slate-50/70 flex items-center justify-between gap-3">
-            <span className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
-              <Play className="w-3.5 h-3.5 text-[var(--red)]" />
-              Live Request Runner
-            </span>
-
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={handleReset}
-                title="Reset Inputs"
-                className="p-1.5 text-slate-500 hover:text-slate-800 hover:bg-slate-200/60 rounded-lg transition-colors cursor-pointer"
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-              </button>
-
-              <button
-                type="button"
-                onClick={handleExecute}
-                disabled={executing}
-                className="px-4 py-1.5 bg-[var(--red)] hover:bg-[var(--red-hover)] text-white font-bold rounded-xl text-xs inline-flex items-center gap-1.5 cursor-pointer shadow-xs transition-colors disabled:opacity-50"
-              >
-                {executing ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Play className="w-3.5 h-3.5" />}
-                {executing ? 'Executing...' : 'Send Request'}
-              </button>
-            </div>
-          </div>
-
-          {/* Request Inputs */}
-          <div className="p-4 border-b border-[var(--border)] text-xs space-y-3 bg-white max-h-[280px] overflow-y-auto">
-            {/* 1. Validate Form */}
-            {selectedEndpoint === 'validate' && (
-              <div className="space-y-2.5">
-                <div className="flex items-center justify-between">
-                  <label className="font-bold text-slate-800 text-xs">Customer Launch Token</label>
-                  {userToken && (
-                    <button
-                      type="button"
-                      onClick={() => setValidateQueryToken(userToken)}
-                      className="text-[10px] text-blue-600 font-bold hover:underline cursor-pointer"
-                    >
-                      ⚡ Use Active Test Token
-                    </button>
-                  )}
-                </div>
-
-                <textarea
-                  rows={2}
-                  value={validateQueryToken}
-                  onChange={(e) => setValidateQueryToken(e.target.value)}
-                  placeholder="Paste customer launch token..."
-                  className="w-full px-2.5 py-1.5 bg-slate-50 border border-[var(--border)] rounded-xl text-xs font-mono focus:ring-2 focus:ring-blue-600"
-                />
-
-                <label className="flex items-center gap-2 text-slate-600 cursor-pointer text-[11px] font-medium">
-                  <input
-                    type="checkbox"
-                    checked={validateUseHeader}
-                    onChange={(e) => setValidateUseHeader(e.target.checked)}
-                    className="rounded text-blue-600"
-                  />
-                  Send via <code className="bg-slate-100 px-1 rounded">Authorization: Bearer &lt;token&gt;</code> header
-                </label>
-              </div>
-            )}
-
-            {/* 2. Payment Form */}
-            {selectedEndpoint === 'payment' && (
-              <div className="space-y-2.5">
-                <div className="grid grid-cols-2 gap-2">
-                  <div>
-                    <label className="font-bold text-slate-800 block text-[11px] mb-0.5">Company Name</label>
-                    <input
-                      type="text"
-                      value={paymentFields.companyName}
-                      onChange={(e) => setPaymentFields({ ...paymentFields, companyName: e.target.value })}
-                      className="w-full px-2 py-1 bg-slate-50 border border-[var(--border)] rounded-lg text-xs"
-                    />
-                  </div>
-                  <div>
-                    <label className="font-bold text-slate-800 block text-[11px] mb-0.5">Amount (ETB)</label>
-                    <input
-                      type="text"
-                      value={paymentFields.amount}
-                      onChange={(e) => setPaymentFields({ ...paymentFields, amount: e.target.value })}
-                      className="w-full px-2 py-1 bg-slate-50 border border-[var(--border)] rounded-lg font-mono text-xs"
-                    />
-                  </div>
-                  <div>
-                    <label className="font-bold text-slate-800 block text-[11px] mb-0.5">Customer Account</label>
-                    <input
-                      type="text"
-                      value={paymentFields.accountNo}
-                      onChange={(e) => setPaymentFields({ ...paymentFields, accountNo: e.target.value })}
-                      className="w-full px-2 py-1 bg-slate-50 border border-[var(--border)] rounded-lg font-mono text-xs"
-                    />
-                  </div>
-                  <div>
-                    <label className="font-bold text-slate-800 block text-[11px] mb-0.5">Callback URL</label>
-                    <input
-                      type="text"
-                      value={paymentFields.callBackURL}
-                      onChange={(e) => setPaymentFields({ ...paymentFields, callBackURL: e.target.value })}
-                      className="w-full px-2 py-1 bg-slate-50 border border-[var(--border)] rounded-lg font-mono text-xs"
-                    />
-                  </div>
-                  <div>
-                    <label className="font-bold text-slate-800 block text-[11px] mb-0.5">Transaction ID</label>
-                    <input
-                      type="text"
-                      value={paymentFields.transactionId}
-                      onChange={(e) => setPaymentFields({ ...paymentFields, transactionId: e.target.value })}
-                      className="w-full px-2 py-1 bg-slate-50 border border-[var(--border)] rounded-lg font-mono text-[11px]"
-                    />
-                  </div>
-                  <div>
-                    <label className="font-bold text-slate-800 block text-[11px] mb-0.5">Time (UTC)</label>
-                    <input
-                      type="text"
-                      value={paymentFields.transactionTime}
-                      onChange={(e) => setPaymentFields({ ...paymentFields, transactionTime: e.target.value })}
-                      className="w-full px-2 py-1 bg-slate-50 border border-[var(--border)] rounded-lg font-mono text-[11px]"
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <label className="font-bold text-slate-800 block text-[11px] mb-0.5">Customer Launch Token</label>
-                  <input
-                    type="text"
-                    value={paymentFields.token}
-                    onChange={(e) => setPaymentFields({ ...paymentFields, token: e.target.value })}
-                    placeholder="Customer launch token..."
-                    className="w-full px-2 py-1 bg-slate-50 border border-[var(--border)] rounded-lg font-mono text-[11px] truncate"
-                  />
-                </div>
-
-                <div className="p-2.5 bg-slate-50 border border-[var(--border)] rounded-xl space-y-1">
-                  <div className="flex items-center justify-between text-[11px]">
-                    <span className="font-bold text-slate-800 flex items-center gap-1">
-                      <Lock className="w-3 h-3 text-slate-500" />
-                      HMAC Signature (Signed with Partner Secret)
-                    </span>
-                    <label className="font-bold text-slate-600 flex items-center gap-1 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={autoSignHmac}
-                        onChange={(e) => setAutoSignHmac(e.target.checked)}
-                        className="rounded text-emerald-600"
-                      />
-                      Auto-sign
-                    </label>
-                  </div>
-                  <input
-                    type="text"
-                    readOnly={autoSignHmac}
-                    value={paymentFields.signature}
-                    onChange={(e) => setPaymentFields({ ...paymentFields, signature: e.target.value })}
-                    className={`w-full px-2 py-1 rounded font-mono text-[10px] border ${
-                      autoSignHmac
-                        ? 'bg-slate-100 text-emerald-800 font-bold border-slate-200'
-                        : 'bg-white text-slate-900 border-amber-300'
-                    }`}
-                  />
-                </div>
-              </div>
-            )}
-
-            {/* 3. Generate Token Form */}
-            {selectedEndpoint === 'generateToken' && (
-              <div className="space-y-2.5">
-                <div className="grid grid-cols-2 gap-2">
-                  <div>
-                    <label className="font-bold text-slate-800 block text-[11px] mb-0.5">Phone Number</label>
-                    <input
-                      type="text"
-                      value={samplePhone}
-                      onChange={(e) => setSamplePhone(e.target.value)}
-                      className="w-full px-2 py-1 bg-slate-50 border border-[var(--border)] rounded-lg font-mono text-xs"
-                    />
-                  </div>
-                  <div>
-                    <label className="font-bold text-slate-800 block text-[11px] mb-0.5">CIF Number</label>
-                    <input
-                      type="text"
-                      value={sampleCif}
-                      onChange={(e) => setSampleCif(e.target.value)}
-                      className="w-full px-2 py-1 bg-slate-50 border border-[var(--border)] rounded-lg font-mono text-xs"
-                    />
-                  </div>
-                  <div>
-                    <label className="font-bold text-slate-800 block text-[11px] mb-0.5">Full Name</label>
-                    <input
-                      type="text"
-                      value={sampleFullName}
-                      onChange={(e) => setSampleFullName(e.target.value)}
-                      className="w-full px-2 py-1 bg-slate-50 border border-[var(--border)] rounded-lg text-xs"
-                    />
-                  </div>
-                  <div>
-                    <label className="font-bold text-slate-800 block text-[11px] mb-0.5">
-                      Email <span className="font-normal text-slate-400 text-[10px]">(Optional)</span>
-                    </label>
-                    <input
-                      type="email"
-                      value={sampleEmail}
-                      onChange={(e) => setSampleEmail(e.target.value)}
-                      placeholder="leave blank if none"
-                      className="w-full px-2 py-1 bg-slate-50 border border-[var(--border)] rounded-lg text-xs"
-                    />
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {/* 4. Sample Payment Info */}
-            {selectedEndpoint === 'samplePayment' && (
-              <div className="text-[11px] text-slate-600 leading-relaxed">
-                Click <strong>Send Request</strong> to retrieve a ready-to-test payment payload pre-calculated by the bank backend for <strong>{app.name}</strong>.
-              </div>
-            )}
-          </div>
-
-          {/* Response Inspector Area */}
-          <div className="flex-1 bg-slate-900 text-slate-100 flex flex-col min-h-[250px]">
-            {/* Response Sub-Header */}
-            <div className="p-3 bg-slate-950 border-b border-slate-800 flex items-center justify-between">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                Response Inspector
-              </span>
-
-              {responseState && (
-                <div className="flex items-center gap-2">
-                  <span
-                    className={`px-2 py-0.5 rounded font-mono font-bold text-[10px] ${
-                      responseState.status === 200
-                        ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
-                        : 'bg-rose-500/20 text-rose-400 border border-rose-500/30'
-                    }`}
-                  >
-                    {responseState.status} {responseState.statusText}
-                  </span>
-                  <span className="text-[10px] text-slate-400 font-mono">{responseState.timeMs}ms</span>
-                </div>
+              {t}
+              {t === 'response' && result && (
+                <StatusBadge code={result.status} />
               )}
-            </div>
-
-            {/* Response Sub-Tabs */}
-            <div className="flex items-center border-b border-slate-800 px-3 text-xs bg-slate-950/60">
-              <button
-                type="button"
-                onClick={() => setActiveResTab('body')}
-                className={`py-1.5 px-2.5 font-bold border-b-2 transition-colors cursor-pointer text-[11px] ${
-                  activeResTab === 'body'
-                    ? 'border-[var(--red)] text-white'
-                    : 'border-transparent text-slate-500 hover:text-slate-300'
-                }`}
-              >
-                Body
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveResTab('headers')}
-                className={`py-1.5 px-2.5 font-bold border-b-2 transition-colors cursor-pointer text-[11px] ${
-                  activeResTab === 'headers'
-                    ? 'border-[var(--red)] text-white'
-                    : 'border-transparent text-slate-500 hover:text-slate-300'
-                }`}
-              >
-                Headers
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveResTab('curl')}
-                className={`py-1.5 px-2.5 font-bold border-b-2 transition-colors cursor-pointer text-[11px] ${
-                  activeResTab === 'curl'
-                    ? 'border-[var(--red)] text-white'
-                    : 'border-transparent text-slate-500 hover:text-slate-300'
-                }`}
-              >
-                cURL
-              </button>
-            </div>
-
-            {/* Response Body Viewer */}
-            <div className="p-3.5 flex-1 font-mono text-xs overflow-x-auto max-h-[220px]">
-              {responseState ? (
-                <>
-                  {activeResTab === 'body' && (
-                    <pre className="text-emerald-300 leading-relaxed text-[11px]">
-                      {typeof responseState.body === 'object'
-                        ? JSON.stringify(responseState.body, null, 2)
-                        : String(responseState.body)}
-                    </pre>
-                  )}
-
-                  {activeResTab === 'headers' && (
-                    <div className="space-y-1 text-slate-300 text-[11px]">
-                      {Object.entries(responseState.headers).map(([k, v]) => (
-                        <div key={k} className="flex justify-between border-b border-slate-800 pb-0.5">
-                          <span className="text-slate-500">{k}:</span>
-                          <span className="text-right truncate max-w-[180px]">{v}</span>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-
-                  {activeResTab === 'curl' && (
-                    <div className="space-y-2">
-                      <button
-                        type="button"
-                        onClick={() => copyToClipboard(responseState.curl, 'curlRes')}
-                        className="px-2 py-1 bg-slate-800 hover:bg-slate-700 text-white rounded text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer"
-                      >
-                        {copiedId === 'curlRes' ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
-                        {copiedId === 'curlRes' ? 'Copied' : 'Copy cURL'}
-                      </button>
-                      <pre className="text-sky-300 leading-relaxed text-[10px] whitespace-pre-wrap">
-                        {responseState.curl}
-                      </pre>
-                    </div>
-                  )}
-                </>
-              ) : (
-                <div className="flex flex-col items-center justify-center py-12 text-slate-500 text-center text-xs">
-                  <Terminal className="w-6 h-6 mb-1.5 opacity-40" />
-                  <span>Click &quot;Send Request&quot; to test</span>
-                </div>
-              )}
-            </div>
-
-            {/* Bottom notification if payment token received */}
-            {responseState?.status === 200 && responseState?.body?.token && (
-              <div className="p-2.5 border-t border-slate-800 bg-slate-950 flex items-center justify-between gap-2">
-                <span className="text-[11px] text-emerald-400 font-bold truncate">paymentToken ready for mobile checkout</span>
-                <button
-                  type="button"
-                  onClick={() => copyToClipboard(responseState.body.token, 'tokenBottom')}
-                  className="px-3 py-1 bg-emerald-600/80 hover:bg-emerald-600 text-white font-bold rounded-lg text-xs inline-flex items-center gap-1 cursor-pointer shrink-0 transition-colors"
-                >
-                  {copiedId === 'tokenBottom' ? <Check className="w-3 h-3 text-white" /> : <Copy className="w-3 h-3" />}
-                  {copiedId === 'tokenBottom' ? 'Copied' : 'Copy Token'}
-                </button>
-              </div>
-            )}
-          </div>
+            </button>
+          ))}
         </div>
-      </div>
 
-      {/* End-to-End Simulation Card: Customer Mobile Experience & Core Banking Settlement */}
-      {selectedEndpoint === 'payment' && (
-        <div className="bg-gradient-to-r from-slate-900 via-slate-850 to-slate-900 border-2 border-emerald-500/40 rounded-3xl p-6 shadow-xl space-y-5 animate-in slide-in-from-bottom duration-300">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-700/80 pb-4">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-2xl bg-emerald-500/20 border border-emerald-500/40 flex items-center justify-center text-emerald-400">
-                <Zap className="w-5 h-5" />
-              </div>
+        {/* Tab content */}
+        <div className="flex-1 overflow-y-auto">
+
+          {/* ── Docs tab ── */}
+          {tab === 'docs' && (
+            <div className="p-5 space-y-5 max-w-3xl">
               <div>
-                <h3 className="font-extrabold text-white text-base flex items-center gap-2">
-                  Full Payment Flow &amp; Callback Simulation
-                  <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 text-[10px] font-bold uppercase tracking-wider">
-                    Interactive
-                  </span>
-                </h3>
-                <p className="text-xs text-slate-300">
-                  Test both successful settlements and all failure edge cases. Inspect the real asynchronous webhook callback dispatched to your server:
-                </p>
+                <div className="flex items-center gap-2 mb-1">
+                  <span className={`font-mono font-extrabold text-[10px] px-2 py-0.5 rounded border uppercase ${METHOD_PILL[ep.method]}`}>{ep.method}</span>
+                  <code className="font-mono text-[13px] font-bold text-[var(--text)]">{ep.path}</code>
+                </div>
+                <h2 className="text-[15px] font-bold text-[var(--text)]">{ep.summary}</h2>
+                <p className="mt-1 text-[13px] text-[var(--text-3)] leading-relaxed">{ep.description}</p>
               </div>
-            </div>
-          </div>
 
-          {/* Quick Simulation Trigger Buttons */}
-          <div className="space-y-2">
-            <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider block">
-              Simulate Customer Action &amp; Core Banking Settlement:
-            </span>
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
-              <button
-                type="button"
-                disabled={settling}
-                onClick={() => handleSimulateSettlement('SUCCESS')}
-                className="p-3 bg-emerald-600 hover:bg-emerald-500 text-white rounded-2xl text-left cursor-pointer transition-all shadow-xs flex flex-col justify-between group disabled:opacity-50"
-              >
-                <div className="flex items-center justify-between mb-1">
-                  <span className="font-extrabold text-xs flex items-center gap-1.5">
-                    <CheckCircle2 className="w-4 h-4 text-emerald-200" />
-                    Correct PIN
-                  </span>
-                  <span className="text-[10px] bg-emerald-700/60 px-1.5 py-0.5 rounded font-mono font-bold">Success</span>
+              {/* Parameters */}
+              <div>
+                <h3 className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-3)] mb-2">Parameters</h3>
+                <div className="rounded-xl border border-[var(--border)] overflow-hidden divide-y divide-[var(--border)]">
+                  {ep.params.map(p => (
+                    <div key={p.name} className="flex items-start gap-3 px-4 py-3 bg-[var(--surface)]">
+                      <div className="w-36 shrink-0">
+                        <code className="text-[12px] font-bold font-mono text-[var(--text)]">{p.name}</code>
+                        <div className="flex items-center gap-1.5 mt-0.5">
+                          <span className="text-[9px] font-mono uppercase bg-[var(--surface-2)] border border-[var(--border)] px-1.5 py-0.5 rounded text-[var(--text-4)]">{p.in}</span>
+                          {p.required && <span className="text-[9px] font-bold text-red-500">required</span>}
+                        </div>
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <p className="text-[12px] text-[var(--text-3)] leading-relaxed">{p.description}</p>
+                        {p.example && <code className="text-[11px] font-mono text-[var(--text-4)] mt-0.5 block truncate">e.g. {p.example}</code>}
+                      </div>
+                      <span className="shrink-0 text-[11px] font-mono text-[var(--text-4)]">{p.type}</span>
+                    </div>
+                  ))}
                 </div>
-                <p className="text-[11px] text-emerald-100 leading-snug">
-                  Customer confirms PIN 1234. Debits balance and settles with FlexCube ref.
-                </p>
-              </button>
+              </div>
 
-              <button
-                type="button"
-                disabled={settling}
-                onClick={() => handleSimulateSettlement('INSUFFICIENT_FUNDS')}
-                className="p-3 bg-rose-950/60 hover:bg-rose-900/60 border border-rose-700/60 text-white rounded-2xl text-left cursor-pointer transition-all shadow-xs flex flex-col justify-between group disabled:opacity-50"
-              >
-                <div className="flex items-center justify-between mb-1">
-                  <span className="font-extrabold text-xs text-rose-300 flex items-center gap-1.5">
-                    <XCircle className="w-4 h-4 text-rose-400" />
-                    Low Balance
-                  </span>
-                  <span className="text-[10px] bg-rose-900/60 px-1.5 py-0.5 rounded font-mono font-bold text-rose-300">Failure</span>
+              {/* HMAC note for /Payment */}
+              {ep.id === 'payment' && (
+                <div className="rounded-xl border border-amber-200 bg-amber-50/60 dark:bg-amber-900/10 dark:border-amber-700/40 p-4 space-y-2">
+                  <div className="flex items-center gap-2 text-[12px] font-bold text-amber-800 dark:text-amber-400">
+                    <Key className="w-4 h-4" /> HMAC-SHA256 Signing
+                  </div>
+                  <p className="text-[12px] text-amber-900/80 dark:text-amber-300/80">
+                    Compute the signature over the canonical string using your Secret Key:
+                  </p>
+                  <code className="block font-mono text-[11px] bg-white dark:bg-black/20 border border-amber-200 dark:border-amber-700/40 rounded-lg px-3 py-2 text-amber-900 dark:text-amber-200 font-bold select-all break-all">
+                    accountNo:amount:companyName:callBackURL:transactionId:transactionTime
+                  </code>
+                  <p className="text-[11px] text-amber-800/70 dark:text-amber-400/70">The sandbox auto-signs this field when your Secret Key is available.</p>
                 </div>
-                <p className="text-[11px] text-rose-200/80 leading-snug">
-                  Customer account does not have enough funds to cover order.
-                </p>
-              </button>
+              )}
 
-              <button
-                type="button"
-                disabled={settling}
-                onClick={() => handleSimulateSettlement('INVALID_PIN')}
-                className="p-3 bg-rose-950/60 hover:bg-rose-900/60 border border-rose-700/60 text-white rounded-2xl text-left cursor-pointer transition-all shadow-xs flex flex-col justify-between group disabled:opacity-50"
-              >
-                <div className="flex items-center justify-between mb-1">
-                  <span className="font-extrabold text-xs text-rose-300 flex items-center gap-1.5">
-                    <XCircle className="w-4 h-4 text-rose-400" />
-                    Wrong PIN
-                  </span>
-                  <span className="text-[10px] bg-rose-900/60 px-1.5 py-0.5 rounded font-mono font-bold text-rose-300">Failure</span>
+              {/* Responses */}
+              <div>
+                <h3 className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-3)] mb-2">Responses</h3>
+                <div className="space-y-3">
+                  {ep.responses.map(r => (
+                    <div key={r.status} className="rounded-xl overflow-hidden border border-[var(--border)]">
+                      <div className="flex items-center gap-2 px-4 py-2 bg-slate-800 border-b border-slate-700">
+                        <StatusBadge code={r.status} />
+                        <span className="text-[12px] text-slate-300 font-medium">{r.description}</span>
+                      </div>
+                      <pre
+                        className="m-0 p-4 bg-slate-900 font-mono text-[12px] leading-[1.6] overflow-x-auto"
+                        dangerouslySetInnerHTML={{ __html: highlight(JSON.stringify(r.body, null, 2)) }}
+                      />
+                    </div>
+                  ))}
                 </div>
-                <p className="text-[11px] text-rose-200/80 leading-snug">
-                  Customer entered incorrect 4-digit banking PIN 3 times.
-                </p>
-              </button>
-
-              <button
-                type="button"
-                disabled={settling}
-                onClick={() => handleSimulateSettlement('CUSTOMER_CANCELLED')}
-                className="p-3 bg-amber-950/60 hover:bg-amber-900/60 border border-amber-700/60 text-white rounded-2xl text-left cursor-pointer transition-all shadow-xs flex flex-col justify-between group disabled:opacity-50"
-              >
-                <div className="flex items-center justify-between mb-1">
-                  <span className="font-extrabold text-xs text-amber-300 flex items-center gap-1.5">
-                    <AlertTriangle className="w-4 h-4 text-amber-400" />
-                    Cancelled
-                  </span>
-                  <span className="text-[10px] bg-amber-900/60 px-1.5 py-0.5 rounded font-mono font-bold text-amber-300">Abort</span>
-                </div>
-                <p className="text-[11px] text-amber-200/80 leading-snug">
-                  Customer tapped &quot;Cancel&quot; on the native confirmation sheet.
-                </p>
-              </button>
-
-              <button
-                type="button"
-                disabled={settling}
-                onClick={() => handleSimulateSettlement('TIMEOUT')}
-                className="p-3 bg-slate-800/80 hover:bg-slate-700/80 border border-slate-700 text-white rounded-2xl text-left cursor-pointer transition-all shadow-xs flex flex-col justify-between group disabled:opacity-50"
-              >
-                <div className="flex items-center justify-between mb-1">
-                  <span className="font-extrabold text-xs text-slate-300 flex items-center gap-1.5">
-                    <Clock className="w-4 h-4 text-slate-400" />
-                    Timeout
-                  </span>
-                  <span className="text-[10px] bg-slate-700 px-1.5 py-0.5 rounded font-mono font-bold text-slate-300">Expired</span>
-                </div>
-                <p className="text-[11px] text-slate-300/80 leading-snug">
-                  Customer did not enter PIN within the 5-minute expiry window.
-                </p>
-              </button>
-            </div>
-          </div>
-
-          {/* Settling Spinner */}
-          {settling && (
-            <div className="p-4 bg-slate-800/80 rounded-2xl flex items-center justify-center gap-3 text-slate-200 text-xs">
-              <RefreshCw className="w-4 h-4 text-emerald-400 animate-spin" />
-              <span>Simulating Core Banking FlexCube debit and Super App webhook delivery...</span>
+              </div>
             </div>
           )}
 
-          {/* Settlement Results & Callback Payload Inspector */}
-          {settlementResult && (
-            <div className="bg-slate-950 border border-slate-800 rounded-2xl p-4 space-y-4 animate-in fade-in duration-200">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-800 pb-3">
-                <div className="flex items-center gap-2">
-                  {settlementResult.status === 'SUCCESS' ? (
-                    <CheckCircle2 className="w-5 h-5 text-emerald-400" />
-                  ) : (
-                    <XCircle className="w-5 h-5 text-rose-400" />
-                  )}
-                  <span className="font-extrabold text-sm text-white">
-                    {settlementResult.status === 'SUCCESS'
-                      ? 'Payment & Core Banking Settlement Complete'
-                      : `Simulation Complete: ${settlementResult.status}`}
-                  </span>
-                </div>
-                <div className="flex items-center gap-2">
-                  <span
-                    className={`px-2.5 py-0.5 rounded-full font-mono text-[11px] font-bold uppercase ${
-                      settlementResult.status === 'SUCCESS'
-                        ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
-                        : 'bg-rose-500/20 text-rose-300 border border-rose-500/30'
-                    }`}
-                  >
-                    Status: {settlementResult.status}
-                  </span>
-                  {onGoToTransactions && (
-                    <button
-                      type="button"
-                      onClick={onGoToTransactions}
-                      className="px-3 py-1 bg-white hover:bg-slate-100 text-slate-900 font-bold rounded-lg text-xs inline-flex items-center gap-1 cursor-pointer shadow-xs transition-colors"
-                    >
-                      View in Ledger <ArrowRight className="w-3 h-3 text-emerald-600" />
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              {/* Settlement metadata grid */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
-                <div className="p-3 bg-slate-900 rounded-xl border border-slate-800">
-                  <span className="text-[10px] text-slate-400 uppercase font-bold block">FlexCube Core Ref</span>
-                  <span className="font-mono font-bold text-white text-xs truncate block mt-0.5">
-                    {settlementResult.flexCubeReference || 'N/A (Failed)'}
-                  </span>
-                </div>
-                <div className="p-3 bg-slate-900 rounded-xl border border-slate-800">
-                  <span className="text-[10px] text-slate-400 uppercase font-bold block">Order Reference</span>
-                  <span className="font-mono font-bold text-white text-xs truncate block mt-0.5">
-                    {paymentFields.transactionId}
-                  </span>
-                </div>
-                <div className="p-3 bg-slate-900 rounded-xl border border-slate-800">
-                  <span className="text-[10px] text-slate-400 uppercase font-bold block">Super App Callback Dispatch</span>
-                  <span className="font-bold text-emerald-400 text-xs block mt-0.5">
-                    Dispatched to {paymentFields.callBackURL || 'merchant webhook'}
-                  </span>
-                </div>
-              </div>
-
-              {/* Super App Callback JSON Payload */}
-              {settlementResult.callbackPayload && (
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="font-bold text-slate-300 flex items-center gap-1.5">
-                      <Code2 className="w-3.5 h-3.5 text-amber-400" />
-                      Dispatched Super App Webhook Payload (Delivered to Merchant Server):
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => copyToClipboard(JSON.stringify(settlementResult.callbackPayload, null, 2), 'cbPayload')}
-                      className="px-2 py-0.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer"
-                    >
-                      {copiedId === 'cbPayload' ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
-                      {copiedId === 'cbPayload' ? 'Copied' : 'Copy Payload'}
-                    </button>
+          {/* ── Request tab ── */}
+          {tab === 'request' && (
+            <div className="flex flex-col h-full">
+              {/* Headers section (for GET endpoints with header params, or always show for context) */}
+              {ep.params.some(p => p.in === 'header' || p.in === 'query') && (
+                <div className="border-b border-[var(--border)]">
+                  <div className="px-4 py-2 bg-[var(--surface-2)] text-[11px] font-semibold uppercase tracking-wider text-[var(--text-3)]">
+                    {ep.params.some(p => p.in === 'header') ? 'Headers' : 'Query Parameters'}
                   </div>
-                  <pre className="p-3.5 bg-slate-900 border border-slate-800 rounded-xl text-emerald-300 font-mono text-[11px] overflow-x-auto leading-relaxed">
-                    {JSON.stringify(settlementResult.callbackPayload, null, 2)}
-                  </pre>
+                  <div className="divide-y divide-[var(--border)]">
+                    {ep.params.filter(p => p.in === 'header' || p.in === 'query').map(p => (
+                      <div key={p.name} className="flex items-center gap-3 px-4 py-2">
+                        <div className="w-44 shrink-0">
+                          <code className="text-[12px] font-mono font-semibold text-[var(--text)]">{p.name}</code>
+                          {p.required && <span className="ml-1.5 text-[9px] font-bold text-red-500">*</span>}
+                        </div>
+                        <input
+                          type="text"
+                          value={headerDrafts[ep.id]?.[p.name] ?? p.example ?? ''}
+                          onChange={e => setHeaderDrafts(h => ({
+                            ...h,
+                            [ep.id]: { ...h[ep.id], [p.name]: e.target.value },
+                          }))}
+                          placeholder={p.example ?? p.description}
+                          className="flex-1 h-8 rounded border border-[var(--border)] bg-[var(--surface)] px-2.5 font-mono text-[12px] text-[var(--text)] outline-none focus:border-[var(--red)]"
+                        />
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Body section — editable code block */}
+              {ep.defaultBody !== null && (
+                <div className="flex flex-col flex-1 min-h-0">
+                  <div className="flex items-center justify-between px-4 py-2 bg-[var(--surface-2)] border-b border-[var(--border)]">
+                    <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-3)]">Request Body</span>
+                    <div className="flex items-center gap-2">
+                      <span className="text-[10px] text-[var(--text-4)] font-mono">application/json</span>
+                      <CopyBtn text={drafts[ep.id] ?? ''} />
+                      {ep.id === 'payment' && app.encryptionKey && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              const parsed = JSON.parse(drafts['payment'] || '{}') as Record<string, string>
+                              const { accountNo = '', amount = '', companyName = '', callBackURL = '', transactionId = '', transactionTime = '' } = parsed
+                              const sig = await computeHmac(
+                                `${accountNo}:${amount}:${companyName}:${callBackURL}:${transactionId}:${transactionTime}`,
+                                app.encryptionKey,
+                              )
+                              const updated = { ...parsed, signature: sig }
+                              setDrafts(d => ({ ...d, payment: JSON.stringify(updated, null, 2) }))
+                            } catch {}
+                          }}
+                          className="inline-flex items-center gap-1 h-6 px-2 rounded text-[11px] font-medium text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-900/20 transition-colors"
+                        >
+                          <Lock className="w-3 h-3" /> Sign
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  <CodeEditor
+                    value={drafts[ep.id] ?? ''}
+                    onChange={v => setDrafts(d => ({ ...d, [ep.id]: v }))}
+                    minRows={14}
+                  />
+                </div>
+              )}
+
+              {ep.defaultBody === null && !ep.params.some(p => p.in === 'header' || p.in === 'query') && (
+                <div className="flex items-center justify-center py-16 text-[var(--text-4)] text-[13px]">
+                  No request body or parameters.
                 </div>
               )}
             </div>
           )}
+
+          {/* ── Response tab ── */}
+          {tab === 'response' && (
+            <div className="flex flex-col h-full min-h-[300px]">
+              {!result && !running && (
+                <div className="flex flex-col items-center justify-center flex-1 gap-2 text-[var(--text-4)] py-16">
+                  <ChevronRight className="w-8 h-8 opacity-20" />
+                  <p className="text-[13px]">Hit <strong>Send</strong> to execute the request</p>
+                </div>
+              )}
+
+              {running && (
+                <div className="flex flex-col items-center justify-center flex-1 gap-3 text-[var(--text-3)] py-16">
+                  <div className="flex gap-1.5">
+                    {[0, 1, 2].map(i => (
+                      <span key={i} className="w-2 h-2 rounded-full bg-[var(--red)] animate-bounce" style={{ animationDelay: `${i * 150}ms` }} />
+                    ))}
+                  </div>
+                  <p className="text-[12px]">Waiting for response…</p>
+                </div>
+              )}
+
+              {result && !running && (
+                <div className="flex flex-col flex-1 min-h-0">
+                  {/* Response meta bar */}
+                  <div className="shrink-0 flex items-center gap-3 px-4 py-2 bg-[var(--surface-2)] border-b border-[var(--border)]">
+                    <StatusBadge code={result.status} />
+                    <span className="text-[12px] font-semibold text-[var(--text)]">{result.statusText}</span>
+                    <span className="text-[11px] text-[var(--text-4)] font-mono ml-auto">{result.timeMs} ms</span>
+                    <CopyBtn text={typeof result.body === 'string' ? result.body : JSON.stringify(result.body, null, 2)} label="Copy body" />
+                  </div>
+
+                  {/* Response body */}
+                  <pre
+                    className="flex-1 m-0 p-5 bg-slate-950 font-mono text-[12px] leading-[1.6] overflow-auto"
+                    dangerouslySetInnerHTML={{
+                      __html: highlight(
+                        typeof result.body === 'string'
+                          ? result.body
+                          : JSON.stringify(result.body, null, 2),
+                      ),
+                    }}
+                  />
+
+                  {/* Response headers (collapsible) */}
+                  <ResponseHeaders headers={result.headers} />
+
+                  {/* Quick-copy paymentToken */}
+                  {typeof result.body === 'object' && result.body !== null && 'token' in result.body && result.status === 200 && (
+                    <div className="shrink-0 flex items-center justify-between gap-2 px-4 py-2 bg-slate-900 border-t border-slate-800">
+                      <span className="text-[11px] font-semibold text-emerald-400">paymentToken ready</span>
+                      <CopyBtn text={String((result.body as Record<string, unknown>).token)} label="Copy token" />
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+/* Collapsible response headers strip */
+function ResponseHeaders({ headers }: { headers: Record<string, string> }) {
+  const [open, setOpen] = useState(false)
+  const entries = Object.entries(headers)
+  if (!entries.length) return null
+  return (
+    <div className="shrink-0 border-t border-slate-800 bg-slate-950">
+      <button
+        type="button"
+        onClick={() => setOpen(o => !o)}
+        className="w-full flex items-center justify-between px-4 py-2 text-[11px] text-slate-400 hover:text-slate-200 transition-colors"
+      >
+        <span className="font-semibold uppercase tracking-wider">Response Headers ({entries.length})</span>
+        {open ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
+      </button>
+      {open && (
+        <div className="px-4 pb-3 font-mono text-[11px] leading-[1.7] divide-y divide-slate-800">
+          {entries.map(([k, v]) => (
+            <div key={k} className="flex justify-between gap-4 py-0.5">
+              <span className="text-[var(--red)] shrink-0">{k}</span>
+              <span className="text-slate-300 truncate text-right">{v}</span>
+            </div>
+          ))}
         </div>
       )}
     </div>
-  );
-};
+  )
+}

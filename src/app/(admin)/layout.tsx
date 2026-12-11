@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { useRouter, usePathname } from 'next/navigation';
 import Sidebar from '@/components/layout/Sidebar';
 import Topnav from '@/components/layout/Topnav';
@@ -9,6 +9,8 @@ import { useAuthStore } from '@/store/authStore';
 import { useThemeStore } from '@/store/themeStore';
 import ChangePasswordModal from '@/components/ui/ChangePasswordModal';
 import ProfileModal from '@/components/ui/ProfileModal';
+import { IdleWarningModal } from '@/components/ui/IdleWarningModal';
+import { useIdleTimer } from '@/lib/useIdleTimer';
 
 export default function AdminLayout({ children }: { children: React.ReactNode }) {
   const router = useRouter();
@@ -39,6 +41,17 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
     return () => { cancelled = true; };
   }, [mounted, verifySession, router]);
 
+  const handleTimeout = useCallback(() => {
+    logout();
+    router.push('/login');
+  }, [logout, router]);
+
+  const { warnVisible, secondsRemaining, reset } = useIdleTimer(handleTimeout, verified);
+
+  const handleStayLoggedIn = useCallback(() => {
+    reset();
+  }, [reset]);
+
   if (!mounted || !verified || !user || user.role !== 'ADMIN') {
     return (
       <div className="min-h-screen flex items-center justify-center bg-[var(--bg)]">
@@ -60,6 +73,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
     pathname === '/admin' ? 'Mini-App Management'
     : pathname.startsWith('/admin/payments') ? 'Transactions'
     : pathname.startsWith('/admin/users') ? 'User Management'
+    : pathname.startsWith('/admin/audit-logs') ? 'Audit Logs'
     : 'Admin Console';
 
   return (
@@ -102,6 +116,13 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
 
       <ChangePasswordModal open={pwdOpen} onClose={() => setPwdOpen(false)} />
       <ProfileModal open={profileOpen} onClose={() => setProfileOpen(false)} />
+      {warnVisible && (
+        <IdleWarningModal
+          secondsRemaining={secondsRemaining}
+          onStayLoggedIn={handleStayLoggedIn}
+          onLogout={handleTimeout}
+        />
+      )}
     </div>
   );
 }

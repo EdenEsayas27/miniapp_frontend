@@ -27,7 +27,7 @@ export const DEMO_APP: MiniAppAdmin = {
   categoryName: 'Food & Dining',
   uniqueName: 'demo-store',
   description: 'Official public sandbox testing merchant for Zemen Mini-App developers (No login required)',
-  encryptionKey: 'DEMO_SANDBOX_KEY_zemen_2026',
+  encryptionKey: 'SIMULATED_BROWSER_DEMO_KEY',
   holdingAccount: '1000999999',
   requiresCamera: false,
   requiresLocation: false,

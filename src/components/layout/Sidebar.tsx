@@ -6,11 +6,11 @@ import { useState } from 'react'
 import {
   PanelLeftClose, PanelLeftOpen, ChevronRight,
   LayoutDashboard, ArrowLeftRight, Smartphone,
-  Receipt, Rocket, Terminal, Users, LucideProps,
+  Receipt, Rocket, Terminal, Users, ShieldCheck, LucideProps,
 } from 'lucide-react'
 import { NavEntry, NavItem, isNavItem } from '@/lib/nav/types'
 
-type IconName = 'LayoutDashboard' | 'ArrowLeftRight' | 'Smartphone' | 'Receipt' | 'Rocket' | 'Terminal' | 'Users'
+type IconName = 'LayoutDashboard' | 'ArrowLeftRight' | 'Smartphone' | 'Receipt' | 'Rocket' | 'Terminal' | 'Users' | 'ShieldCheck'
 
 const ICON_MAP: Record<IconName, React.FC<LucideProps>> = {
   LayoutDashboard,
@@ -20,6 +20,7 @@ const ICON_MAP: Record<IconName, React.FC<LucideProps>> = {
   Rocket,
   Terminal,
   Users,
+  ShieldCheck,
 }
 
 function NavIcon({ name, className }: { name: string; className?: string }) {
