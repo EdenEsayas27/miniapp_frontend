@@ -23,7 +23,34 @@ import {
   Copy,
   Check,
 } from 'lucide-react';
-import { AdminApiService } from '@/services/api';
+
+// simulateSettlement has no live backend endpoint in this environment;
+// all settlement outcomes are computed locally in the browser.
+function localSimulateSettlement(
+  transactionId: string,
+  outcome: 'SUCCESS' | 'INSUFFICIENT_FUNDS' | 'CUSTOMER_CANCELLED' | 'INVALID_PIN' | 'TIMEOUT'
+) {
+  const isSuccess = outcome === 'SUCCESS';
+  const reasons: Record<string, string> = {
+    INSUFFICIENT_FUNDS: 'Customer account has insufficient funds to complete transaction',
+    CUSTOMER_CANCELLED: 'Customer rejected payment confirmation sheet in Super App',
+    INVALID_PIN: 'Customer entered incorrect MPIN 3 consecutive times',
+    TIMEOUT: 'Payment authorization session expired after 5 minutes of inactivity',
+  };
+  return Promise.resolve({
+    status: outcome,
+    flexCubeReference: isSuccess ? `FC-${Date.now()}` : undefined,
+    failureCode: isSuccess ? undefined : outcome,
+    failureReason: isSuccess ? undefined : reasons[outcome],
+    callbackDispatched: true,
+    callbackUrl: undefined as string | undefined,
+    callbackHttpStatus: 200,
+    callbackPayload: isSuccess
+      ? { event: 'PAYMENT_RESULT', status: 'SUCCESS', transaction_reference: `FC-${Date.now()}`, partner_reference: transactionId }
+      : { event: 'PAYMENT_RESULT', status: outcome, failure_code: outcome, failure_reason: reasons[outcome], partner_reference: transactionId },
+    message: isSuccess ? 'Token Generated Successfully.' : `Transaction ${outcome}`,
+  });
+}
 
 interface PhoneSimulatorProps {
   appUrl: string;
@@ -190,11 +217,7 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
     const txnId = capturedPayment?.transactionId || 'TXN-' + Date.now();
 
     try {
-      const res = await AdminApiService.simulateSettlement({
-        transactionId: txnId,
-        outcome: isCorrect ? 'SUCCESS' : 'INVALID_PIN',
-        reason: isCorrect ? undefined : 'Incorrect customer PIN entered on mobile',
-      });
+      const res = await localSimulateSettlement(txnId, isCorrect ? 'SUCCESS' : 'INVALID_PIN');
 
       const resAny = res as any;
       const flexRef = res.flexCubeReference || resAny.callbackPayload?.transaction_reference || 'FC-' + Date.now();
@@ -253,11 +276,7 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
     setSimState('processing');
     const txnId = capturedPayment?.transactionId || 'TXN-' + Date.now();
     try {
-      const res = await AdminApiService.simulateSettlement({
-        transactionId: txnId,
-        outcome: 'CUSTOMER_CANCELLED',
-        reason: 'Customer cancelled transaction from PIN sheet',
-      });
+      const res = await localSimulateSettlement(txnId, 'CUSTOMER_CANCELLED');
       setSimResult({
         status: 'CANCELLED',
         failureCode: 'CUSTOMER_CANCELLED',
@@ -289,11 +308,7 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
     };
 
     try {
-      const res = await AdminApiService.simulateSettlement({
-        transactionId: txnId,
-        outcome: outcome,
-        reason: reasons[outcome],
-      });
+      const res = await localSimulateSettlement(txnId, outcome);
 
       const resAny = res as any;
       const flexRef = res.flexCubeReference || resAny.callbackPayload?.transaction_reference || (isSuccess ? 'FC-' + Date.now() : undefined);

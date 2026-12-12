@@ -452,7 +452,7 @@ export function ApiSandbox({ app }: ApiSandboxProps) {
 
       /* Fetch */
       const res = await fetch(url, {
-        method, headers: reqHeaders, credentials: 'include',
+        method, headers: { ...reqHeaders, 'X-Requested-With': 'miniapp-portal' }, credentials: 'include',
         ...(bodyData ? { body: JSON.stringify(bodyData) } : {}),
       })
       const ms = Math.round(performance.now() - t0)

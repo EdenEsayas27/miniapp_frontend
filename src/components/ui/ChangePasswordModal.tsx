@@ -4,7 +4,7 @@ import { useState } from 'react'
 import { Eye, EyeOff, KeyRound, Check, X } from 'lucide-react'
 import { useAuthStore } from '@/store/authStore'
 
-interface Props { open: boolean; onClose: () => void }
+interface Props { open: boolean; onClose: () => void; force?: boolean }
 
 function StrengthBar({ password }: { password: string }) {
   const checks = [
@@ -29,7 +29,7 @@ function StrengthBar({ password }: { password: string }) {
   )
 }
 
-export default function ChangePasswordModal({ open, onClose }: Props) {
+export default function ChangePasswordModal({ open, onClose, force = false }: Props) {
   const [current, setCurrent] = useState('')
   const [next, setNext]       = useState('')
   const [confirm, setConfirm] = useState('')
@@ -75,7 +75,7 @@ export default function ChangePasswordModal({ open, onClose }: Props) {
   }
 
   return (
-    <div className="fixed inset-0 z-[200] flex items-center justify-center bg-black/50 backdrop-blur-sm p-4 animate-fade">
+    <div className="fixed inset-0 z-[210] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 animate-fade">
       <div className="bg-[var(--surface)] border border-[var(--border)] rounded-3xl shadow-[var(--shadow-lg)] w-full max-w-md animate-scale">
         <div className="flex items-center justify-between p-5 border-b border-[var(--border)]">
           <div className="flex items-center gap-3">
@@ -83,13 +83,15 @@ export default function ChangePasswordModal({ open, onClose }: Props) {
               <KeyRound className="w-5 h-5 text-[var(--red)]" />
             </div>
             <div>
-              <h2 className="font-bold text-sm text-[var(--text)]">Change Password</h2>
-              <p className="text-[11px] text-[var(--text-3)]">Update your account password</p>
+              <h2 className="font-bold text-sm text-[var(--text)]">{force ? 'Password Change Required' : 'Change Password'}</h2>
+              <p className="text-[11px] text-[var(--text-3)]">{force ? 'Set a new password before continuing' : 'Update your account password'}</p>
             </div>
           </div>
-          <button onClick={close} className="text-[var(--text-3)] hover:text-[var(--text)] transition-colors p-1">
-            <X className="w-5 h-5" />
-          </button>
+          {!force && (
+            <button onClick={close} className="text-[var(--text-3)] hover:text-[var(--text)] transition-colors p-1">
+              <X className="w-5 h-5" />
+            </button>
+          )}
         </div>
 
         <form onSubmit={handleSubmit} className="p-5 space-y-4">

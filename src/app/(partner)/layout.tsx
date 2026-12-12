@@ -14,7 +14,7 @@ import { useIdleTimer } from '@/lib/useIdleTimer';
 
 export default function PartnerLayout({ children }: { children: React.ReactNode }) {
   const router = useRouter();
-  const { user, verifySession, logout } = useAuthStore();
+  const { user, verifySession, logout, forcePasswordChange } = useAuthStore();
   const { dark, sidebarCollapsed, setDark, setSidebarCollapsed } = useThemeStore();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [mounted, setMounted] = useState(false);
@@ -53,6 +53,12 @@ export default function PartnerLayout({ children }: { children: React.ReactNode 
   const handleStayLoggedIn = useCallback(() => {
     reset();
   }, [reset]);
+
+  const forcedPasswordChange = forcePasswordChange || user?.mustChangePassword === true;
+
+  useEffect(() => {
+    if (verified && forcedPasswordChange) setPwdOpen(true);
+  }, [verified, forcedPasswordChange]);
 
   if (!mounted || !verified || !user || user.role === 'ADMIN') {
     return (
@@ -117,7 +123,7 @@ export default function PartnerLayout({ children }: { children: React.ReactNode 
         </main>
       </div>
 
-      <ChangePasswordModal open={pwdOpen} onClose={() => setPwdOpen(false)} />
+      <ChangePasswordModal open={pwdOpen} onClose={() => setPwdOpen(false)} force={forcedPasswordChange} />
       <ProfileModal open={profileOpen} onClose={() => setProfileOpen(false)} />
       {warnVisible && (
         <IdleWarningModal

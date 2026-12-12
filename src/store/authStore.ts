@@ -19,6 +19,9 @@ export interface PortalUser {
 interface AuthState {
   user: PortalUser | null
   pendingOtp: { maskedEmail: string; expiresInSeconds: number } | null
+  forcePasswordChange: boolean
+  requirePasswordChange: () => void
+  clearPasswordChangeFlag: () => void
   login: (username: string, password: string) => Promise<{ success: boolean; requiresOtp?: boolean; error?: string }>
   verifyOtp: (otp: string) => Promise<{ success: boolean; error?: string }>
   resendOtp: () => Promise<{ success: boolean; error?: string }>
@@ -35,12 +38,16 @@ export const useAuthStore = create<AuthState>()(
     (set) => ({
       user: null,
       pendingOtp: null,
+      forcePasswordChange: false,
+
+      requirePasswordChange: () => set({ forcePasswordChange: true }),
+      clearPasswordChangeFlag: () => set({ forcePasswordChange: false }),
 
       login: async (username, password) => {
         try {
           const response = await fetch(`${API_BASE}/api/auth/login`, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'miniapp-portal' },
             credentials: 'include',
             body: JSON.stringify({ username, password }),
           })
@@ -83,7 +90,7 @@ export const useAuthStore = create<AuthState>()(
           // No challengeId in the body — the server reads it from the __ma_mfa cookie.
           const response = await fetch(`${API_BASE}/api/auth/verify-otp`, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'miniapp-portal' },
             credentials: 'include',
             body: JSON.stringify({ otp }),
           })
@@ -110,6 +117,7 @@ export const useAuthStore = create<AuthState>()(
           // No body needed — the server reads the challengeId from the __ma_mfa cookie.
           const response = await fetch(`${API_BASE}/api/auth/resend-otp`, {
             method: 'POST',
+            headers: { 'X-Requested-With': 'miniapp-portal' },
             credentials: 'include',
           })
           const data = await response.json().catch(() => ({}))
@@ -154,7 +162,7 @@ export const useAuthStore = create<AuthState>()(
         try {
           const res = await fetch(`${API_BASE}/api/auth/change-password`, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'miniapp-portal' },
             credentials: 'include',
             body: JSON.stringify({ currentPassword, newPassword }),
           })
@@ -165,7 +173,7 @@ export const useAuthStore = create<AuthState>()(
           }
 
           // Backend invalidates the session cookie on password change.
-          set({ user: null })
+          set({ user: null, forcePasswordChange: false })
           return { success: true }
         } catch {
           return { success: false, error: 'Unable to reach the server. Please check your connection and try again.' }
@@ -176,12 +184,13 @@ export const useAuthStore = create<AuthState>()(
         try {
           fetch(`${API_BASE}/api/auth/logout`, {
             method: 'POST',
+            headers: { 'X-Requested-With': 'miniapp-portal' },
             credentials: 'include',
           }).catch(() => {})
         } catch {
           // ignore
         }
-        set({ user: null })
+        set({ user: null, forcePasswordChange: false })
       },
 
       setUser: (user) => set({ user }),

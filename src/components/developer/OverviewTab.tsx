@@ -216,7 +216,11 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({ app, onNavigateTab }) 
                 <span>API Request: Validate Customer Session</span>
                 <span className="text-emerald-400">Response 200 OK</span>
               </div>
-              <div className="text-blue-400">GET /Validate?token=eyJhbGciOi...</div>
+              <div className="text-blue-400">GET /Validate</div>
+              <div className="text-slate-400">// Headers:</div>
+              <div className="text-slate-300">Authorization: Bearer eyJhbGciOi...</div>
+              <div className="text-slate-300">X-Company-Name: {app.name}</div>
+              <div className="text-slate-300">X-Api-Key: &lt;your-secret-signing-key&gt;</div>
               <div className="text-slate-400">// Returns verified customer claims:</div>
               <pre className="text-emerald-300 overflow-x-auto text-[11px]">{`{
   "valid": true,

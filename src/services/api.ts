@@ -69,6 +69,8 @@ export class AdminApiService {
 
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
+      // CSRF defense for cookie-authenticated portal APIs.
+      'X-Requested-With': 'miniapp-portal',
       ...((options?.headers as Record<string, string>) || {}),
     };
 
@@ -238,29 +240,6 @@ export class AdminApiService {
       pageSize: res.pageSize ?? 50,
       data: Array.isArray(res.data) ? res.data.map(normalizeTransaction) : [],
     };
-  }
-
-  // Developer / Public Sandbox: Simulate Settlement (Customer PIN Confirmation & FlexCube Core Banking Settlement)
-  static async simulateSettlement(payload: {
-    transactionId: string;
-    outcome?: 'SUCCESS' | 'INSUFFICIENT_FUNDS' | 'CUSTOMER_CANCELLED' | 'INVALID_PIN' | 'TIMEOUT';
-    reason?: string;
-  }): Promise<{
-    message: string;
-    status: string;
-    flexCubeReference?: string;
-    callbackResult?: {
-      dispatched: boolean;
-      callbackUrl?: string;
-      statusCode?: number;
-      response?: string;
-      payload?: any;
-    };
-  }> {
-    return this.request('/api/developer/simulate-settlement', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    });
   }
 
   // ==========================================
